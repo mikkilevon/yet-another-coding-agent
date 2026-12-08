@@ -1,0 +1,41 @@
+model_list:
+  # --- Local (Ollama) ---
+  - model_name: local-coder
+    litellm_params:
+      model: ollama_chat/qwen2.5-coder:7b
+      api_base: http://ollama:11434
+    model_info:
+      supports_function_calling: true
+
+  - model_name: tev1
+    litellm_params:
+      model: ollama/tev1
+      api_base: http://ollama:11434
+
+  # --- Anthropic (direct API) ---
+  - model_name: claude-sonnet
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # --- OpenAI ---
+  - model_name: gpt-4o
+    litellm_params:
+      model: openai/gpt-4o
+      api_key: os.environ/OPENAI_API_KEY
+
+  # --- AWS Bedrock (Claude via Bedrock) ---
+  # Copy the exact model / inference profile ID from the Bedrock console.
+  # Newer Claude models usually need a regional inference profile prefix (eu., us., global.).
+  - model_name: bedrock-nova-lite
+    litellm_params:
+      model: bedrock/eu.amazon.nova-lite-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+
+litellm_settings:
+    drop_params: true
