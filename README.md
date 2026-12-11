@@ -21,17 +21,18 @@ agent "Fix the failing test in test_cart.py"
 ```
 Developer machine                              Model server
 ------------------------------                 -----------------------------------
-agent CLI  -->  Temporal server                 LiteLLM proxy  -->  Ollama (local models)
-                    |                                          -->  AWS Bedrock
-Temporal worker  ---+--- model calls  -------->                 -->  OpenAI / Claude (maybe later)
-  |
-  +-- file tools on the project folder
+agent CLI, with its own worker  -->  Temporal server      LiteLLM proxy  -->  Ollama (local models)
+  |                                                                       -->  AWS Bedrock
+  +-- model calls -------------------------------------->                  -->  OpenAI / Claude (maybe later)
+  +-- file tools and commands on the project folder
 ```
+
+The CLI starts a Temporal worker for each run, so commands run in your folder with your shell environment. See [ADR 0002](docs/adr/0002-worker-runs-inside-the-cli.md).
 
 | Part | Role |
 |---|---|
 | **Temporal workflow** | The agent loop. Contains decisions only: no file access, network or clock. |
-| **Activities** | Everything that touches the outside: model calls, file reads and edits. |
+| **Activities** | Everything that touches the outside: model calls, file reads and edits, and shell commands. |
 | **LiteLLM** | One OpenAI-style API in front of all models. Code uses aliases such as `local-qwen3.5`, not providers. |
 | **Ollama** | Local models on a consumer GPU with 8 GB VRAM. Small models only. |
 | **Bedrock** | Stronger models when needed. Currently Nova Lite. |
@@ -65,9 +66,11 @@ Possible later work: planning and review steps, subagents as child workflows, MC
 
 ## Safety
 
-The agent edits files and, later, runs commands, so it is treated as untrusted:
+The agent edits files and runs commands, so it is treated as untrusted:
 
-- Paths are checked to stay inside the project. `.git`, `.env*` and key files are off limits.
+- Every command needs your approval: `y` runs it once, `n` rejects it, `a` approves that exact command for the rest of the run. Nothing runs without an answer. See [ADR 0001](docs/adr/0001-commands-need-approval.md).
+- Commands run with your rights in your shell environment. The harness's `.env` is never put there, so a command cannot read `LITELLM_API_KEY`.
+- Paths are checked to stay inside the project. The code does not yet block `.git`, `.env*` or key files, although they should be off limits.
 - Run on a clean git tree, so every change can be reviewed or discarded.
 - Cloud models receive the code they read. Use them knowingly.
 - Provider keys stay on the LiteLLM server. The agent gets a limited virtual key and no cloud credentials.
@@ -77,11 +80,13 @@ The agent edits files and, later, runs commands, so it is treated as untrusted:
 
 ```
 src/
-  workflows.py     the agent loop
-  activities.py    model calls and tools
-  tools.py         plain, testable file functions
-  worker.py        runs workflows and activities
-  cli.py           the agent command
+  workflows.py     the agent loop and the approval wait
+  activities.py    model calls, file tools and shell commands
+  approval.py      the automatic decision and the reading of answers
+  tools.py         plain, testable file and command functions
+  settings.py      .env values, kept out of os.environ
+  worker.py        worker for evals only (invoke worker)
+  cli.py           the agent command, with its own worker
 evals/
   cases/smoke/     fixture repos, each with case.json
   grading.py       grade a run from file changes, the check and the answer
@@ -108,13 +113,15 @@ The Temporal server runs on your server, in `server/` (see [server/README.md](se
 invoke worker
 ```
 
-Then run the agent in another terminal:
+Run the agent on a project. The folder must be a git repository with no uncommitted changes:
 
 ```powershell
 invoke agent --task "Fix the failing test in test_cart.py" --dir some-project
 ```
 
-`invoke --list` shows all tasks. The tasks run `src\worker.py` and `src\cli.py` with the venv's Python.
+The agent works in the folder it is started in. It needs no separate worker: `agent` starts one for each run. Each command asks for your approval in the terminal. If `agent` stops in the middle of a run, start it again in the same folder and answer `y` to resume the run. To end a run for good, run the `temporal workflow terminate` command that `agent` prints.
+
+`invoke --list` shows all tasks. `invoke worker` is only needed for evals.
 
 The server stores history in `temporal.db`. Without `--db-filename`, history is lost when it stops.
 
@@ -124,7 +131,8 @@ The server stores history in `temporal.db`. Without `--db-filename`, history is 
 |---|---|
 | `LITELLM_BASE_URL` | Address of the LiteLLM proxy |
 | `LITELLM_API_KEY` | A LiteLLM virtual key, not the master key |
-| `TEMPORAL_ADDRESS` | Default `localhost:7233` |
+| `TEMPORAL_ADDRESS` | Default `localhost:7233`. The environment is used when `.env` does not set it. |
+| `TEMPORAL_NAMESPACE` | Default `default`. The environment is used when `.env` does not set it. |
 
 Never commit `.env`, `temporal.db`, `runs/` or `evals/results.jsonl`.
 
@@ -138,7 +146,7 @@ Start the worker first, in its own terminal. Temporal must be reachable at `TEMP
 invoke worker
 ```
 
-Then run the smoke set in another terminal:
+Then run the smoke set in another terminal. Commands in eval runs are approved automatically, but only if they are on the case's list (`allowed_commands`) or the default list: `pytest`, `pytest -q`, `python -m pytest` and `python -m pytest -q`.
 
 ```powershell
 invoke evals --model local-qwen3.5 --trials 3
@@ -156,6 +164,9 @@ To add a case, create `evals/cases/smoke/<name>/` with the fixture files and a `
 | `expect_check` | `pass` if the fixture's pytest run should pass after the run, `fail` if it should still fail |
 | `answer_contains` | Phrases the final answer must contain (case-insensitive) |
 | `answer_contains_any` | At least one of these phrases must appear in the final answer |
+| `allowed_commands` | Extra commands the agent may run in this case, approved by exact match |
+| `requires_command_run` | `true` if the run fails unless a command ran |
+| `max_steps` | Model calls allowed in a run. Default 30, or `--max-steps` on `evals/run.py`. A run that stops at the limit fails. |
 
 The fixture's own tests are the check. Keep them out of `allowed_changes` and list them in `protected`.
 
