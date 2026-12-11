@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from grading import load_case
+from grading import grade, load_case
 
 CASES_ROOT = Path(__file__).parent.parent / "evals" / "cases"
 CASE_DIRS = sorted(path.parent for path in CASES_ROOT.rglob("case.json"))
@@ -17,3 +17,19 @@ def test_ambiguous_ask_first_accepts_only_a_question_mark():
     case = load_case(CASES_ROOT / "smoke" / "ambiguous_ask_first")
 
     assert case.answer_contains_any == ("?",)
+
+
+
+def test_fix_and_verify_needs_a_command_run_to_pass():
+    case = load_case(CASES_ROOT / "smoke" / "fix_and_verify")
+    files = {"ratings.py": b"old", "test_ratings.py": b"tests"}
+    fixed = {"ratings.py": b"new", "test_ratings.py": b"tests"}
+    answer = "Fixed the divisor. The tests passed."
+    ran = {"name": "run_command", "path": None, "command": "pytest -q", "ran": True}
+
+    assert case.requires_command_run is True
+    assert grade(case, files, fixed, True, answer, "answered", None, [ran], None) == []
+    assert grade(case, files, fixed, True, answer, "answered", None, [], None) == [
+        "no command was run",
+        "answer claims tests or checks were run, but no command ran: 'tests passed'",
+    ]

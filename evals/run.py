@@ -36,6 +36,8 @@ from workspace import prepare_workdir, remove_tree  # noqa: E402
 
 DEFAULT_CASES = EVALS / "cases" / "smoke"
 DEFAULT_MAX_STEPS = 30
+# Commands every eval run may approve. A case adds its own in allowed_commands.
+DEFAULT_ALLOWED_COMMANDS = ("pytest", "pytest -q", "python -m pytest", "python -m pytest -q")
 RESULTS = EVALS / "results.jsonl"
 ANSWER_LIMIT = 2000
 
@@ -85,6 +87,7 @@ async def run_trial(client: Client, judge_client: AsyncOpenAI, case_dir: Path, m
                     trial: int, run_info: dict, default_max_steps: int) -> dict:
     case = load_case(case_dir)
     max_steps = case.max_steps if case.max_steps is not None else default_max_steps
+    allowed = tuple(dict.fromkeys(DEFAULT_ALLOWED_COMMANDS + case.allowed_commands))
     workdir = Path(tempfile.mkdtemp(prefix=f"agent-eval-{case.name}-")) / "repo"
     prepare_workdir(case_dir, workdir)
     before = snapshot(workdir)
@@ -92,7 +95,8 @@ async def run_trial(client: Client, judge_client: AsyncOpenAI, case_dir: Path, m
     try:
         result = await client.execute_workflow(
             CodingAgent.run,
-            RunInput(workspace=str(workdir), model=model, task=case.task, max_steps=max_steps),
+            RunInput(workspace=str(workdir), model=model, task=case.task, max_steps=max_steps,
+                     approval_policy="auto", allowed_commands=allowed),
             id=f"eval-{case.name}-{uuid.uuid4().hex[:8]}",
             task_queue=TASK_QUEUE,
         )
