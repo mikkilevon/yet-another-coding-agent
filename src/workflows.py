@@ -9,6 +9,7 @@ from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     import activities
+    import approval
 
 TASK_QUEUE = "agent-harness"
 RETRY = RetryPolicy(maximum_attempts=3)
@@ -40,14 +41,39 @@ class RunInput:
     max_steps: int | None = None
 
 
-def tool_call_record(function: dict) -> dict:
-    """Name and path of a tool call, for the run result. Never raises on bad arguments."""
+RAN_PREFIXES = ("exit code:", "TIMED OUT")
+ANSWERS = ("y", "n", "a")
+
+
+@dataclass(frozen=True)
+class PendingCommand:
+    """A command waiting for the user's answer at the approval prompt."""
+    call_id: str
+    command: str
+    reason: str
+
+
+def _arguments(function: dict) -> dict | None:
     try:
         args = json.loads(function.get("arguments") or "{}")
     except ValueError:
-        args = None
-    path = args.get("path") if isinstance(args, dict) else None
-    return {"name": function.get("name"), "path": path if isinstance(path, str) else None}
+        return None
+    return args if isinstance(args, dict) else None
+
+
+def tool_call_record(function: dict, output: str) -> dict:
+    """Name, path and command of a tool call, and whether its command ran. Never raises on bad arguments."""
+    name = function.get("name")
+    args = _arguments(function) or {}
+    path = args.get("path")
+    command = args.get("command")
+    is_command = name == "run_command" and isinstance(command, str)
+    return {
+        "name": name,
+        "path": path if isinstance(path, str) else None,
+        "command": command if is_command else None,
+        "ran": is_command and output.startswith(RAN_PREFIXES),
+    }
 
 
 async def _file_activity(fn, *args):
@@ -59,8 +85,17 @@ async def _file_activity(fn, *args):
 
 @workflow.defn
 class CodingAgent:
+    def __init__(self) -> None:
+        self._approval_policy = "ask"
+        self._allowed_commands: tuple[str, ...] = ()
+        self._always_approved: set[str] = set()
+        self._pending: PendingCommand | None = None
+        self._answer: approval.Answer | None = None
+
     @workflow.run
     async def run(self, run_input: RunInput) -> dict:
+        self._approval_policy = run_input.approval_policy
+        self._allowed_commands = run_input.allowed_commands
         messages = [
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": run_input.task},
@@ -83,8 +118,8 @@ class CodingAgent:
                     "tool_calls": tool_calls,
                 }
             for call in reply["tool_calls"]:
-                tool_calls.append(tool_call_record(call["function"]))
-                output = await self._run_tool(run_input.workspace, call["function"])
+                output = await self._run_tool(run_input.workspace, call)
+                tool_calls.append(tool_call_record(call["function"], output))
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": output}
                 )
@@ -105,12 +140,57 @@ class CodingAgent:
         except ActivityError:
             return NOT_FINISHED_TEXT
 
-    async def _run_tool(self, workspace: str, function: dict) -> str:
+    @workflow.query
+    def pending_command(self) -> PendingCommand | None:
+        return self._pending
+
+    @workflow.update
+    def answer_command(self, call_id: str, decision: str, reason: str) -> None:
+        self._answer = approval.Answer(decision, reason)
+
+    @answer_command.validator
+    def _check_answer(self, call_id: str, decision: str, reason: str) -> None:
+        if self._pending is None:
+            raise ValueError("no command is waiting for an answer")
+        if call_id != self._pending.call_id:
+            raise ValueError(
+                f"call_id {call_id!r} does not match the command waiting for an answer"
+            )
+        if decision not in ANSWERS:
+            raise ValueError(f"decision must be 'y', 'n' or 'a', got {decision!r}")
+
+    async def _ask(self, call_id: str, command: str, reason: str) -> approval.Answer:
+        self._pending = PendingCommand(call_id, command, reason)
+        self._answer = None
+        await workflow.wait_condition(lambda: self._answer is not None)
+        answer = self._answer
+        self._pending = None
+        self._answer = None
+        return answer
+
+    async def _run_command_tool(self, workspace: str, call_id: str, args: dict) -> str:
+        command = args["command"]
+        if self._approval_policy == "auto":
+            approved, message = approval.auto_decision(command, self._allowed_commands)
+            if not approved:
+                return message
+        elif command not in self._always_approved:
+            answer = await self._ask(call_id, command, args["reason"])
+            if answer.decision == "n":
+                return approval.rejected_text(answer.reason)
+            if answer.decision == "a":
+                self._always_approved.add(command)
+        return await self._execute_command(workspace, command)
+
+    async def _run_tool(self, workspace: str, call: dict) -> str:
+        function = call["function"]
         name = function["name"]
         try:
             args = json.loads(function["arguments"] or "{}")
             if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
                 raise ValueError("arguments must be an object with string values")
+            if name == "run_command":
+                return await self._run_command_tool(workspace, call["id"], args)
             if name == "list_files":
                 return await _file_activity(activities.Activities.list_files, workspace)
             if name == "read_file":

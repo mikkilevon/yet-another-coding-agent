@@ -25,10 +25,10 @@ def acts():
     return activities.Activities(_settings())
 
 
-def test_tool_schemas_name_the_three_file_tools():
+def test_tool_schemas_name_the_file_and_command_tools():
     names = [tool["function"]["name"] for tool in activities.TOOLS]
 
-    assert names == ["list_files", "read_file", "edit_file"]
+    assert names == ["list_files", "read_file", "edit_file", "run_command"]
 
 
 def test_tool_schemas_require_their_parameters():
@@ -37,6 +37,7 @@ def test_tool_schemas_require_their_parameters():
     assert by_name["list_files"]["required"] == []
     assert by_name["read_file"]["required"] == ["path"]
     assert by_name["edit_file"]["required"] == ["path", "old_text", "new_text"]
+    assert by_name["run_command"]["required"] == ["command", "reason"]
 
 
 def test_list_files_lists_run_folder(run_folder, acts):

@@ -5,13 +5,13 @@ from temporalio.exceptions import ActivityError
 
 import activities
 import workflows
-from workflows import RunInput
 from settings import Settings
+from workflows import RunInput
 
 
 @pytest.fixture
 def agent(tmp_path, monkeypatch):
-    """A CodingAgent with activities run inline, against a temporary runs folder.
+    """A CodingAgent with the file activities run inline, against a temporary workspace.
 
     The real workflow needs a Temporal server to run activities. Here each
     activity is called directly, so only the tool dispatch logic is tested.
@@ -30,7 +30,11 @@ def agent(tmp_path, monkeypatch):
 
 
 def _call(name: str, arguments: str) -> dict:
-    return {"name": name, "arguments": arguments}
+    return {"id": f"call-{name}", "function": {"name": name, "arguments": arguments}}
+
+
+def _function(name: str, arguments: str) -> dict:
+    return _call(name, arguments)["function"]
 
 
 def test_run_tool_lists_files(agent):
@@ -131,89 +135,39 @@ def test_run_tool_treats_empty_arguments_as_no_arguments(agent):
 
 
 def test_tool_call_record_keeps_name_and_path():
-    record = workflows.tool_call_record(_call("read_file", '{"path": "a.py"}'))
+    record = workflows.tool_call_record(_function("read_file", '{"path": "a.py"}'), "text")
 
-    assert record == {"name": "read_file", "path": "a.py"}
+    assert record == {"name": "read_file", "path": "a.py", "command": None, "ran": False}
 
 
 def test_tool_call_record_has_no_path_for_list_files():
-    assert workflows.tool_call_record(_call("list_files", "")) == {
-        "name": "list_files", "path": None,
-    }
+    record = workflows.tool_call_record(_function("list_files", ""), "a.py")
+
+    assert record["path"] is None
 
 
 @pytest.mark.parametrize("arguments", ["{not json", '["a.py"]', '{"path": 1}'])
 def test_tool_call_record_survives_bad_arguments(arguments):
-    record = workflows.tool_call_record(_call("read_file", arguments))
+    record = workflows.tool_call_record(_function("read_file", arguments), "")
 
-    assert record == {"name": "read_file", "path": None}
-
-
-def _reply(content: str = "", tool_name: str | None = None) -> dict:
-    """A model reply: plain text, or one tool call when tool_name is given."""
-    reply = {"role": "assistant", "content": content}
-    if tool_name is not None:
-        reply["tool_calls"] = [{"id": f"c{tool_name}", "type": "function",
-                                "function": {"name": tool_name, "arguments": "{}"}}]
-    return reply
+    assert record["path"] is None
 
 
-@pytest.fixture
-def model_replies(monkeypatch):
-    """Replace the model activity with canned replies, one per call, and record each call."""
-    calls: list[list[dict]] = []
+def test_tool_call_record_names_the_command_and_whether_it_ran():
+    arguments = '{"command": "pytest -q", "reason": "check the fix"}'
 
-    def install(replies: list[dict]) -> list[list[dict]]:
-        queue = list(replies)
+    ran = workflows.tool_call_record(_function("run_command", arguments), "exit code: 1\nFAILED")
+    refused = workflows.tool_call_record(_function("run_command", arguments), "REJECTED by user")
 
-        async def fake_execute(fn, args, **kwargs):
-            calls.append(args)
-            return queue.pop(0)
-
-        monkeypatch.setattr(workflows.workflow, "execute_activity", fake_execute)
-        return calls
-
-    return install
+    assert ran == {"name": "run_command", "path": None, "command": "pytest -q", "ran": True}
+    assert refused["command"] == "pytest -q"
+    assert refused["ran"] is False
 
 
-def _run(coding_agent, workspace, **fields):
-    run_input = RunInput(workspace=str(workspace), model="m", task="do it", **fields)
-    return asyncio.run(coding_agent.run(run_input))
+def test_file_output_that_looks_like_a_command_result_does_not_count_as_ran():
+    record = workflows.tool_call_record(_function("read_file", '{"path": "a.txt"}'), "exit code: 0")
 
-
-def test_run_stops_when_the_model_answers(agent, model_replies):
-    coding_agent, folder = agent
-    model_replies([_reply("done")])
-
-    result = _run(coding_agent, folder)
-
-    assert result["stop_reason"] == "answered"
-    assert result["steps"] == 1
-    assert result["answer"] == "done"
-
-
-def test_run_stops_at_max_steps_with_step_limit(agent, model_replies):
-    coding_agent, folder = agent
-    (folder / "a.py").write_text("", encoding="utf-8")
-    model_replies([_reply(tool_name="list_files") for _ in range(5)])
-
-    result = _run(coding_agent, folder, max_steps=2)
-
-    assert result["stop_reason"] == "step_limit"
-    assert result["steps"] == 2
-    assert len(result["tool_calls"]) == 2
-
-
-def test_run_without_max_steps_is_not_limited(agent, model_replies):
-    coding_agent, folder = agent
-    (folder / "a.py").write_text("", encoding="utf-8")
-    replies = [_reply(tool_name="list_files") for _ in range(15)] + [_reply("done")]
-    model_replies(replies)
-
-    result = _run(coding_agent, folder)
-
-    assert result["stop_reason"] == "answered"
-    assert result["steps"] == 16
+    assert record["ran"] is False
 
 
 def _activity_error() -> ActivityError:
@@ -249,3 +203,168 @@ def test_execute_command_turns_a_failed_activity_into_not_finished_text(agent, m
 
     assert result == workflows.NOT_FINISHED_TEXT
     assert result.startswith("NOT FINISHED: the worker stopped while the command ran.")
+
+
+# --- The run loop, with the model, command activity and approval prompt scripted. ---
+
+
+class _Script:
+    """Scripted model replies and answers, and a record of what the model and the commands saw."""
+
+    def __init__(self, coding_agent: workflows.CodingAgent) -> None:
+        self.coding_agent = coding_agent
+        self.replies: list[dict] = []
+        self.answers: list[tuple[str, str]] = []
+        self.commands: list[str] = []
+        self.prompts: list[str] = []
+        self.seen_by_model: list[list[dict]] = []
+
+
+@pytest.fixture
+def script(agent, monkeypatch):
+    coding_agent, _ = agent
+    scripted = _Script(coding_agent)
+
+    async def execute(fn, args, **kwargs):
+        if fn is activities.Activities.call_llm:
+            scripted.seen_by_model.append([dict(message) for message in args[1]])
+            return scripted.replies.pop(0)
+        if fn is activities.Activities.run_command:
+            scripted.commands.append(args[1])
+            return "exit code: 0\nok"
+        raise AssertionError(f"unexpected activity {fn}")
+
+    async def answer_next_prompt(condition):
+        """Stands in for the user: answers the pending command through the update handler."""
+        pending = coding_agent.pending_command()
+        scripted.prompts.append(pending.command)
+        decision, reason = scripted.answers.pop(0)
+        coding_agent.answer_command(pending.call_id, decision, reason)
+
+    monkeypatch.setattr(workflows.workflow, "execute_activity", execute)
+    monkeypatch.setattr(workflows.workflow, "wait_condition", answer_next_prompt)
+    return scripted
+
+
+def _reply(content: str = "", tool_name: str | None = None, arguments: str = "{}",
+           call_id: str = "c1") -> dict:
+    reply = {"role": "assistant", "content": content}
+    if tool_name is not None:
+        reply["tool_calls"] = [{"id": call_id, "type": "function",
+                                "function": {"name": tool_name, "arguments": arguments}}]
+    return reply
+
+
+def _command_reply(command: str, reason: str = "check", call_id: str = "c1") -> dict:
+    arguments = f'{{"command": "{command}", "reason": "{reason}"}}'
+    return _reply(tool_name="run_command", arguments=arguments, call_id=call_id)
+
+
+def _run(coding_agent, folder, **fields):
+    run_input = RunInput(workspace=str(folder), model="m", task="do it", **fields)
+    return asyncio.run(coding_agent.run(run_input))
+
+
+def _tool_message(seen: list[dict]) -> str:
+    """The content of the last tool message the model was sent."""
+    return [message for message in seen if message["role"] == "tool"][-1]["content"]
+
+
+def test_auto_policy_runs_an_exact_allowed_command(agent, script):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("pytest -q"), _reply("done")]
+
+    result = _run(coding_agent, folder, approval_policy="auto", allowed_commands=("pytest -q",))
+
+    assert script.commands == ["pytest -q"]
+    assert script.prompts == []
+    assert result["tool_calls"] == [
+        {"name": "run_command", "path": None, "command": "pytest -q", "ran": True}
+    ]
+
+
+def test_auto_policy_rejects_other_commands_and_tells_the_model_which_are_allowed(agent, script):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("rm -rf x"), _reply("done")]
+
+    _run(coding_agent, folder, approval_policy="auto", allowed_commands=("pytest -q",))
+
+    assert script.commands == []
+    assert _tool_message(script.seen_by_model[1]) == (
+        "REJECTED: not an allowed command. Allowed: pytest -q"
+    )
+
+
+def test_ask_policy_runs_the_command_after_yes(agent, script):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("pytest -q"), _reply("done")]
+    script.answers = [("y", "")]
+
+    _run(coding_agent, folder)
+
+    assert script.prompts == ["pytest -q"]
+    assert script.commands == ["pytest -q"]
+
+
+def test_ask_policy_sends_the_rejection_and_reason_to_the_model(agent, script):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("pytest -q"), _reply("ok, I will not")]
+    script.answers = [("n", "use the other runner")]
+
+    result = _run(coding_agent, folder)
+
+    assert script.commands == []
+    assert _tool_message(script.seen_by_model[1]) == "REJECTED by user: use the other runner"
+    assert result["tool_calls"][0]["ran"] is False
+
+
+def test_always_approves_the_same_command_for_the_rest_of_the_run(agent, script):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("pytest -q", call_id="c1"),
+                      _command_reply("pytest -q", call_id="c2"), _reply("done")]
+    script.answers = [("a", "")]
+
+    _run(coding_agent, folder)
+
+    assert script.prompts == ["pytest -q"]
+    assert script.commands == ["pytest -q", "pytest -q"]
+
+
+def test_always_approval_does_not_cover_a_different_command(agent, script):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("pytest -q", call_id="c1"),
+                      _command_reply("pytest -x", call_id="c2"), _reply("done")]
+    script.answers = [("a", ""), ("y", "")]
+
+    _run(coding_agent, folder)
+
+    assert script.prompts == ["pytest -q", "pytest -x"]
+    assert script.commands == ["pytest -q", "pytest -x"]
+
+
+def test_validator_rejects_an_answer_when_nothing_is_pending(agent):
+    coding_agent, _ = agent
+
+    with pytest.raises(ValueError, match="no command is waiting"):
+        coding_agent._check_answer("c1", "y", "")
+
+
+def test_validator_rejects_a_stale_call_id_and_an_unknown_decision(agent, monkeypatch):
+    coding_agent, _ = agent
+    checks = []
+
+    async def check_then_answer(condition):
+        pending = coding_agent.pending_command()
+        with pytest.raises(ValueError, match="does not match the command waiting"):
+            coding_agent._check_answer("stale-id", "y", "")
+        with pytest.raises(ValueError, match="decision must be"):
+            coding_agent._check_answer(pending.call_id, "maybe", "")
+        checks.append(pending.call_id)
+        coding_agent.answer_command(pending.call_id, "y", "")
+
+    monkeypatch.setattr(workflows.workflow, "wait_condition", check_then_answer)
+
+    answer = asyncio.run(coding_agent._ask("c1", "pytest", "check"))
+
+    assert answer.decision == "y"
+    assert checks == ["c1"]

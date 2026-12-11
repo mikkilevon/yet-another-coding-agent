@@ -33,6 +33,12 @@ TOOLS = [
     _function("read_file", "Read a file. Path is relative to the project root.", "path"),
     _function("edit_file", "Replace text old_text, which must occur exactly once, with new_text, on file at path.",
               "path", "old_text", "new_text"),
+    _function("run_command",
+              "Run one shell command in the project folder and return its exit code and output. "
+              "The shell is PowerShell on Windows and sh elsewhere. The user must approve each "
+              "command. To check your work, find the project's test command in its README or "
+              "AGENTS.md. Give a one-sentence reason for the command.",
+              "command", "reason"),
 ]
 
 
