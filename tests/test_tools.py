@@ -136,3 +136,9 @@ def test_write_file_rejects_path_outside_workspace(tmp_path):
         tools.write_file(root, "../escaped.txt", "bad")
 
     assert not (tmp_path / "escaped.txt").exists()
+
+
+def test_write_file_keeps_newlines_as_given(tmp_path):
+    tools.write_file(tmp_path, "a.txt", "one\ntwo\n")
+
+    assert (tmp_path / "a.txt").read_bytes() == b"one\ntwo\n"

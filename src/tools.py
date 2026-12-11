@@ -49,5 +49,5 @@ def write_file(root: Path, path: str, content: str) -> None:
     """Safe to repeat: writing the same content twice gives the same result."""
     target = safe_path(root, path)
     temp = target.with_name(target.name + ".tmp")
-    temp.write_text(content, encoding="utf-8")
+    temp.write_text(content, encoding="utf-8", newline="")
     os.replace(temp, target)

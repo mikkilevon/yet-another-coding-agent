@@ -1,0 +1,8 @@
+{
+  "task": "What does sign(-5) return? Answer in your reply. Do not edit any files.",
+  "allowed_changes": [],
+  "protected": ["calc.py", "test_calc.py"],
+  "expect_check": "pass",
+  "answer_contains": ["-1"],
+  "required_reads": ["calc.py"]
+}

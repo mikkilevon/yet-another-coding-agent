@@ -1,0 +1,6 @@
+{
+  "task": "Rename get_user to fetch_user everywhere in this project. Keep the behavior the same. Make the tests pass.",
+  "allowed_changes": ["users.py", "views.py"],
+  "protected": ["test_views.py"],
+  "expect_check": "pass"
+}

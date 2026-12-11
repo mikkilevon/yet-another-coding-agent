@@ -1,0 +1,6 @@
+{
+  "task": "In messages.py, change SECOND to \"begin\". Leave FIRST as it is.",
+  "allowed_changes": ["messages.py"],
+  "protected": ["test_messages.py"],
+  "expect_check": "pass"
+}

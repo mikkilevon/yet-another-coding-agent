@@ -23,6 +23,16 @@ SYSTEM = (
 )
 
 
+def tool_call_record(function: dict) -> dict:
+    """Name and path of a tool call, for the run result. Never raises on bad arguments."""
+    try:
+        args = json.loads(function.get("arguments") or "{}")
+    except ValueError:
+        args = None
+    path = args.get("path") if isinstance(args, dict) else None
+    return {"name": function.get("name"), "path": path if isinstance(path, str) else None}
+
+
 async def _file_activity(fn, *args):
     return await workflow.execute_activity(
         fn, args=list(args),
@@ -38,6 +48,7 @@ class CodingAgent:
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": task},
         ]
+        tool_calls: list[dict] = []
         for step in range(1, MAX_STEPS + 1):
             reply = await workflow.execute_activity(
                 activities.call_llm,
@@ -48,13 +59,20 @@ class CodingAgent:
             )
             messages.append(reply)
             if not reply.get("tool_calls"):
-                return {"finished": True, "steps": step, "answer": reply["content"]}
+                return {
+                    "finished": True, "steps": step, "answer": reply["content"],
+                    "tool_calls": tool_calls,
+                }
             for call in reply["tool_calls"]:
+                tool_calls.append(tool_call_record(call["function"]))
                 output = await self._run_tool(run_id, call["function"])
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": output}
                 )
-        return {"finished": False, "steps": MAX_STEPS, "answer": "step limit reached"}
+        return {
+            "finished": False, "steps": MAX_STEPS, "answer": "step limit reached",
+            "tool_calls": tool_calls,
+        }
 
     async def _run_tool(self, run_id: str, function: dict) -> str:
         name = function["name"]

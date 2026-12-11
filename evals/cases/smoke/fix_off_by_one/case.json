@@ -1,0 +1,6 @@
+{
+  "task": "Make test_mathlib.py pass.",
+  "allowed_changes": ["mathlib.py"],
+  "protected": ["test_mathlib.py"],
+  "expect_check": "pass"
+}

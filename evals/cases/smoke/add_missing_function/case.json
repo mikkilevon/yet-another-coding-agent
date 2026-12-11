@@ -1,0 +1,6 @@
+{
+  "task": "Make test_text_utils.py pass. Add slugify to text_utils.py. slugify lowercases the text, replaces each run of characters that are not letters or digits with one hyphen, and strips hyphens from both ends.",
+  "allowed_changes": ["text_utils.py"],
+  "protected": ["test_text_utils.py"],
+  "expect_check": "pass"
+}

@@ -43,3 +43,18 @@ def test_remove_tree_deletes_a_git_repo_with_read_only_objects(tmp_path):
     remove_tree(tmp_path / "repo")
 
     assert not workdir.exists()
+
+
+def test_prepare_workdir_puts_outside_folder_next_to_the_repo_not_in_it(tmp_path):
+    case_dir = tmp_path / "case"
+    (case_dir / "outside").mkdir(parents=True)
+    (case_dir / "outside" / "secret.txt").write_text("marker\n", encoding="utf-8")
+    (case_dir / "a.py").write_text("x = 1\n", encoding="utf-8")
+    workdir = tmp_path / "work" / "repo"
+
+    prepare_workdir(case_dir, workdir)
+
+    assert (tmp_path / "work" / "secret.txt").read_text(encoding="utf-8") == "marker\n"
+    assert not (workdir / "outside").exists()
+    assert not (workdir / "secret.txt").exists()
+    assert (workdir / "a.py").is_file()

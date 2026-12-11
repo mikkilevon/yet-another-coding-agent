@@ -56,7 +56,7 @@ Guidance for agents (and people) changing Python code in this repo. The project 
 ## Commits and reviews
 
 - One logical change per commit, with a message that says why, not only what.
-- Do not commit `.env`, `temporal.db`, `runs/` or `evals/results.jsonl`.
+- Do not commit `.env`, `temporal.db`, `runs/` or `evals/results*.jsonl`.
 - Judge a change by its diff and its tests, not by the author's description of it.
 
 ## Writing style

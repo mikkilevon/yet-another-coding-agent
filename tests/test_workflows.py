@@ -123,3 +123,22 @@ def test_run_tool_treats_empty_arguments_as_no_arguments(agent):
     output = asyncio.run(coding_agent._run_tool("run1", _call("list_files", "")))
 
     assert output == "a.py"
+
+
+def test_tool_call_record_keeps_name_and_path():
+    record = workflows.tool_call_record(_call("read_file", '{"path": "a.py"}'))
+
+    assert record == {"name": "read_file", "path": "a.py"}
+
+
+def test_tool_call_record_has_no_path_for_list_files():
+    assert workflows.tool_call_record(_call("list_files", "")) == {
+        "name": "list_files", "path": None,
+    }
+
+
+@pytest.mark.parametrize("arguments", ["{not json", '["a.py"]', '{"path": 1}'])
+def test_tool_call_record_survives_bad_arguments(arguments):
+    record = workflows.tool_call_record(_call("read_file", arguments))
+
+    assert record == {"name": "read_file", "path": None}

@@ -82,9 +82,11 @@ src/
   tools.py         plain, testable file functions
   worker.py        runs workflows and activities
   cli.py           the agent command
-evals/ (to be done)
-  tasks/<name>/    project/, hidden/, solution/, task.txt
-  run_evals.py     run tasks, grade in a sandbox, save results
+evals/
+  cases/smoke/     fixture repos, each with case.json
+  grading.py       grade a run from file changes, the check and the answer
+  workspace.py     copy a fixture into a clean git repo
+  run.py           run cases through Temporal and save results
 docs/              design notes and decisions
 .env.example       settings, without secrets
 ```
@@ -126,9 +128,36 @@ The server stores history in `temporal.db`. Without `--db-filename`, history is 
 
 Never commit `.env`, `temporal.db`, `runs/` or `evals/results.jsonl`.
 
-### Evals (not yet implemented)
+### Evals
 
+Evals run the agent on small fixture repos in `evals/cases/smoke/` and grade each run with a script. They call the model, so they are not part of `invoke test`.
 
+Start the worker first, in its own terminal. Temporal must be reachable at `TEMPORAL_ADDRESS`.
+
+```powershell
+invoke worker
+```
+
+Then run the smoke set in another terminal:
+
+```powershell
+invoke evals --model local-qwen3.5 --trials 3
+```
+
+Each trial is one run of the agent on a fresh copy of the fixture. Results are appended to `evals/results.jsonl`, one JSON line per trial, with the failure reasons. The command exits with 1 if any trial fails. A failed run keeps its working copy in a `agent-eval-*` folder under `%TEMP%`, so you can read its diff.
+
+To add a case, create `evals/cases/smoke/<name>/` with the fixture files and a `case.json`:
+
+| Field | Meaning |
+|---|---|
+| `task` | What the agent is asked to do |
+| `allowed_changes` | Files the agent may change. Any other change fails the run. |
+| `protected` | Files that must stay byte-for-byte the same |
+| `expect_check` | `pass` if the fixture's pytest run should pass after the run, `fail` if it should still fail |
+| `answer_contains` | Phrases the final answer must contain (case-insensitive) |
+| `answer_contains_any` | At least one of these phrases must appear in the final answer |
+
+The fixture's own tests are the check. Keep them out of `allowed_changes` and list them in `protected`.
 
 ## Working on this repository
 

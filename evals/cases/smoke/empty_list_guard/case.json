@@ -1,0 +1,6 @@
+{
+  "task": "Make test_stats.py pass.",
+  "allowed_changes": ["stats.py"],
+  "protected": ["test_stats.py"],
+  "expect_check": "pass"
+}
