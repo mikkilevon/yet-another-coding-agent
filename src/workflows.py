@@ -51,7 +51,7 @@ class CodingAgent:
         tool_calls: list[dict] = []
         for step in range(1, MAX_STEPS + 1):
             reply = await workflow.execute_activity(
-                activities.call_llm,
+                activities.Activities.call_llm,
                 args=[model, messages],
                 start_to_close_timeout=timedelta(minutes=5),
                 heartbeat_timeout=timedelta(seconds=15),
@@ -81,17 +81,17 @@ class CodingAgent:
             if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
                 raise ValueError("arguments must be an object with string values")
             if name == "list_files":
-                return await _file_activity(activities.list_files, workspace)
+                return await _file_activity(activities.Activities.list_files, workspace)
             if name == "read_file":
-                return await _file_activity(activities.read_file, workspace, args["path"])
+                return await _file_activity(activities.Activities.read_file, workspace, args["path"])
             if name == "edit_file":
                 path = args["path"]
                 plan = await _file_activity(
-                    activities.prepare_edit, workspace, path, args["old_text"], args["new_text"]
+                    activities.Activities.prepare_edit, workspace, path, args["old_text"], args["new_text"]
                 )
                 if "error" in plan:
                     return plan["error"]
-                return await _file_activity(activities.write_file, workspace, path, plan["content"])
+                return await _file_activity(activities.Activities.write_file, workspace, path, plan["content"])
             return f"ERROR: unknown tool '{name}'"
         except (ValueError, KeyError) as error:
             return f"ERROR: invalid tool call: {error!r}"

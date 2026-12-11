@@ -4,12 +4,23 @@ from types import SimpleNamespace
 import pytest
 
 import activities
+from settings import Settings
+
+
+def _settings() -> Settings:
+    return Settings(base_url="http://litellm.test", api_key="test-key",
+                    temporal_address="localhost:7233", temporal_namespace="default")
 
 
 @pytest.fixture
 def run_folder(tmp_path):
     """A temporary workspace folder for the activities."""
     return tmp_path
+
+
+@pytest.fixture
+def acts():
+    return activities.Activities(_settings())
 
 
 def test_tool_schemas_name_the_three_file_tools():
@@ -26,52 +37,52 @@ def test_tool_schemas_require_their_parameters():
     assert by_name["edit_file"]["required"] == ["path", "old_text", "new_text"]
 
 
-def test_list_files_lists_run_folder(run_folder):
+def test_list_files_lists_run_folder(run_folder, acts):
     (run_folder / "a.py").write_text("", encoding="utf-8")
 
-    assert asyncio.run(activities.list_files(str(run_folder))) == "a.py"
+    assert asyncio.run(acts.list_files(str(run_folder))) == "a.py"
 
 
-def test_read_file_returns_content(run_folder):
+def test_read_file_returns_content(run_folder, acts):
     (run_folder / "a.txt").write_text("hello", encoding="utf-8")
 
-    assert asyncio.run(activities.read_file(str(run_folder), "a.txt")) == "hello"
+    assert asyncio.run(acts.read_file(str(run_folder), "a.txt")) == "hello"
 
 
-def test_read_file_turns_value_error_into_text_for_the_model(run_folder):
-    result = asyncio.run(activities.read_file(str(run_folder), "missing.txt"))
+def test_read_file_turns_value_error_into_text_for_the_model(run_folder, acts):
+    result = asyncio.run(acts.read_file(str(run_folder), "missing.txt"))
 
     assert result.startswith("ERROR: no file 'missing.txt'")
 
 
-def test_prepare_edit_returns_new_content(run_folder):
+def test_prepare_edit_returns_new_content(run_folder, acts):
     (run_folder / "a.txt").write_text("one two", encoding="utf-8")
 
-    result = asyncio.run(activities.prepare_edit(str(run_folder), "a.txt", "two", "2"))
+    result = asyncio.run(acts.prepare_edit(str(run_folder), "a.txt", "two", "2"))
 
     assert result == {"content": "one 2"}
 
 
-def test_prepare_edit_returns_error_text_when_old_text_is_not_unique(run_folder):
+def test_prepare_edit_returns_error_text_when_old_text_is_not_unique(run_folder, acts):
     (run_folder / "a.txt").write_text("x x", encoding="utf-8")
 
-    result = asyncio.run(activities.prepare_edit(str(run_folder), "a.txt", "x", "y"))
+    result = asyncio.run(acts.prepare_edit(str(run_folder), "a.txt", "x", "y"))
 
     assert result["error"].startswith("ERROR: old_text must match exactly once")
 
 
-def test_write_file_writes_and_reports_ok(run_folder):
+def test_write_file_writes_and_reports_ok(run_folder, acts):
     (run_folder / "a.txt").write_text("old", encoding="utf-8")
 
-    result = asyncio.run(activities.write_file(str(run_folder), "a.txt", "new"))
+    result = asyncio.run(acts.write_file(str(run_folder), "a.txt", "new"))
 
     assert result == "OK: edited a.txt"
     assert (run_folder / "a.txt").read_text(encoding="utf-8") == "new"
 
 
-def test_write_file_raises_for_path_outside_run(run_folder):
+def test_write_file_raises_for_path_outside_run(run_folder, acts):
     with pytest.raises(ValueError, match="outside the workspace"):
-        asyncio.run(activities.write_file(str(run_folder), "../escaped.txt", "bad"))
+        asyncio.run(acts.write_file(str(run_folder), "../escaped.txt", "bad"))
 
 
 class _FakeToolCall:
@@ -113,11 +124,13 @@ def _reply(content="", tool_calls=None, usage=True):
     )
 
 
+def _activities() -> activities.Activities:
+    return activities.Activities(_settings())
+
+
 @pytest.fixture
 def llm(monkeypatch):
     """Install a fake LLM client and silence heartbeats, which need a Temporal activity context."""
-    monkeypatch.setenv("LITELLM_BASE_URL", "http://litellm.test")
-    monkeypatch.setenv("LITELLM_API_KEY", "test-key")
     monkeypatch.setattr(activities.activity, "heartbeat", lambda *args, **kwargs: None)
     _FakeClient.created = []
     state = {"reply": _reply()}
@@ -132,7 +145,7 @@ def llm(monkeypatch):
 def test_call_llm_returns_plain_assistant_message(llm, capsys):
     llm["reply"] = _reply(content="done")
 
-    result = asyncio.run(activities.call_llm("local-qwen3.5", [{"role": "user", "content": "hi"}]))
+    result = asyncio.run(_activities().call_llm("local-qwen3.5", [{"role": "user", "content": "hi"}]))
 
     assert result == {"role": "assistant", "content": "done"}
     assert "tool_calls" not in result
@@ -143,13 +156,13 @@ def test_call_llm_returns_tool_calls_as_dicts(llm):
     call = _FakeToolCall({"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}})
     llm["reply"] = _reply(tool_calls=[call])
 
-    result = asyncio.run(activities.call_llm("m", []))
+    result = asyncio.run(_activities().call_llm("m", []))
 
     assert result["tool_calls"] == [call.model_dump()]
 
 
 def test_call_llm_passes_endpoint_and_disables_client_retries(llm):
-    asyncio.run(activities.call_llm("m", []))
+    asyncio.run(_activities().call_llm("m", []))
 
     assert _FakeClient.created[0]["base_url"] == "http://litellm.test"
     assert _FakeClient.created[0]["api_key"] == "test-key"
@@ -159,21 +172,14 @@ def test_call_llm_passes_endpoint_and_disables_client_retries(llm):
 def test_call_llm_handles_missing_usage(llm, capsys):
     llm["reply"] = _reply(content="ok", usage=False)
 
-    result = asyncio.run(activities.call_llm("m", []))
+    result = asyncio.run(_activities().call_llm("m", []))
 
     assert result["content"] == "ok"
     assert "in=?, out=?" in capsys.readouterr().out
-
-
-def test_call_llm_raises_when_endpoint_is_not_configured(llm, monkeypatch):
-    monkeypatch.delenv("LITELLM_BASE_URL")
-
-    with pytest.raises(KeyError, match="LITELLM_BASE_URL"):
-        asyncio.run(activities.call_llm("m", []))
 
 
 def test_call_llm_lets_api_errors_reach_temporal(llm):
     llm["reply"] = ConnectionError("litellm is down")
 
     with pytest.raises(ConnectionError, match="litellm is down"):
-        asyncio.run(activities.call_llm("m", []))
+        asyncio.run(_activities().call_llm("m", []))

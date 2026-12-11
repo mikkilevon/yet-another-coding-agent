@@ -1,13 +1,14 @@
 """Everything that touches the outside world."""
 import asyncio
-import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from openai import AsyncOpenAI
 from temporalio import activity
 
 import tools
+from settings import Settings
 
 
 def _function(name: str, description: str, *params: str) -> dict:
@@ -36,60 +37,62 @@ async def _heartbeat() -> None:
         await asyncio.sleep(3)
 
 
-@activity.defn
-async def call_llm(model: str, messages: list[dict]) -> dict:
-    beat = asyncio.create_task(_heartbeat())
-    
-    try:
-        async with AsyncOpenAI(
-            base_url=os.environ["LITELLM_BASE_URL"],
-            api_key=os.environ["LITELLM_API_KEY"],
-            max_retries=0,  # Temporal does the retrying
-            timeout=290,
-        ) as client:
-            started = time.monotonic()
-            response = await client.chat.completions.create(
-                model=model, messages=messages, tools=TOOLS
-            )
-    finally:
-        beat.cancel()
-    usage = response.usage
-    print(f"{model}: {time.monotonic() - started:.0f}s, "
-          f"in={usage.prompt_tokens if usage else '?'}, "
-          f"out={usage.completion_tokens if usage else '?'}", flush=True)
-    message = response.choices[0].message
-    result = {"role": "assistant", "content": message.content or ""}
-    if message.tool_calls:
-        result["tool_calls"] = [c.model_dump() for c in message.tool_calls]
-    return result
+class Activities:
+    """The activities, built from settings. The worker registers the bound methods of one instance."""
 
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
 
-# ValueError becomes text for the model. Other errors are retried by Temporal.
-@activity.defn
-async def list_files(workspace: str) -> str:
-    return tools.list_files(Path(workspace))
+    @activity.defn
+    async def call_llm(self, model: str, messages: list[dict]) -> dict:
+        beat = asyncio.create_task(_heartbeat())
 
+        try:
+            async with AsyncOpenAI(
+                base_url=self._settings.base_url,
+                api_key=self._settings.api_key,
+                max_retries=0,  # Temporal does the retrying
+                timeout=290,
+            ) as client:
+                started = time.monotonic()
+                response = await client.chat.completions.create(
+                    model=model, messages=messages, tools=TOOLS
+                )
+        finally:
+            beat.cancel()
+        usage = response.usage
+        print(f"{model}: {time.monotonic() - started:.0f}s, "
+              f"in={usage.prompt_tokens if usage else '?'}, "
+              f"out={usage.completion_tokens if usage else '?'}", flush=True)
+        message = response.choices[0].message
+        result = {"role": "assistant", "content": message.content or ""}
+        if message.tool_calls:
+            result["tool_calls"] = [c.model_dump() for c in message.tool_calls]
+        return result
 
-@activity.defn
-async def read_file(workspace: str, path: str) -> str:
-    try:
-        return tools.read_file(Path(workspace), path)
-    except ValueError as error:
-        return f"ERROR: {error}"
+    # ValueError becomes text for the model. Other errors are retried by Temporal.
+    @activity.defn
+    async def list_files(self, workspace: str) -> str:
+        return tools.list_files(Path(workspace))
 
+    @activity.defn
+    async def read_file(self, workspace: str, path: str) -> str:
+        try:
+            return tools.read_file(Path(workspace), path)
+        except ValueError as error:
+            return f"ERROR: {error}"
 
-@activity.defn
-async def prepare_edit(workspace: str, path: str, old_text: str, new_text: str) -> dict:
-    try:
-        return {"content": tools.prepare_edit(Path(workspace), path, old_text, new_text)}
-    except ValueError as error:
-        return {"error": f"ERROR: {error}"}
+    @activity.defn
+    async def prepare_edit(self, workspace: str, path: str, old_text: str, new_text: str) -> dict:
+        try:
+            return {"content": tools.prepare_edit(Path(workspace), path, old_text, new_text)}
+        except ValueError as error:
+            return {"error": f"ERROR: {error}"}
 
+    @activity.defn
+    async def write_file(self, workspace: str, path: str, content: str) -> str:
+        tools.write_file(Path(workspace), path, content)
+        return f"OK: edited {path}"
 
-@activity.defn
-async def write_file(workspace: str, path: str, content: str) -> str:
-    tools.write_file(Path(workspace), path, content)
-    return f"OK: edited {path}"
-
-
-ALL = [call_llm, list_files, read_file, prepare_edit, write_file]
+    def all(self) -> list[Callable]:
+        return [self.call_llm, self.list_files, self.read_file, self.prepare_edit, self.write_file]

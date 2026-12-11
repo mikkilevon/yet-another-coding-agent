@@ -4,6 +4,7 @@ import pytest
 
 import activities
 import workflows
+from settings import Settings
 
 
 @pytest.fixture
@@ -16,8 +17,11 @@ def agent(tmp_path, monkeypatch):
     folder = tmp_path / "workspace"
     folder.mkdir()
 
+    acts = activities.Activities(Settings(base_url="", api_key="", temporal_address="",
+                                          temporal_namespace=""))
+
     async def run_inline(fn, *args):
-        return await fn(*args)
+        return await getattr(acts, fn.__name__)(*args)
 
     monkeypatch.setattr(workflows, "_file_activity", run_inline)
     return workflows.CodingAgent(), folder
