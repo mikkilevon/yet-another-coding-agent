@@ -13,8 +13,7 @@ def agent(tmp_path, monkeypatch):
     The real workflow needs a Temporal server to run activities. Here each
     activity is called directly, so only the tool dispatch logic is tested.
     """
-    monkeypatch.setattr(activities, "RUNS", tmp_path)
-    folder = tmp_path / "run1"
+    folder = tmp_path / "workspace"
     folder.mkdir()
 
     async def run_inline(fn, *args):
@@ -32,7 +31,7 @@ def test_run_tool_lists_files(agent):
     coding_agent, folder = agent
     (folder / "a.py").write_text("", encoding="utf-8")
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("list_files", "{}")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("list_files", "{}")))
 
     assert output == "a.py"
 
@@ -41,15 +40,15 @@ def test_run_tool_reads_file(agent):
     coding_agent, folder = agent
     (folder / "a.txt").write_text("hello", encoding="utf-8")
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("read_file", '{"path": "a.txt"}')))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", '{"path": "a.txt"}')))
 
     assert output == "hello"
 
 
 def test_run_tool_reports_read_error_as_text(agent):
-    coding_agent, _ = agent
+    coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("read_file", '{"path": "nope.txt"}')))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", '{"path": "nope.txt"}')))
 
     assert output.startswith("ERROR: no file 'nope.txt'")
 
@@ -59,7 +58,7 @@ def test_run_tool_edits_file_on_disk(agent):
     (folder / "a.txt").write_text("one two", encoding="utf-8")
     arguments = '{"path": "a.txt", "old_text": "two", "new_text": "2"}'
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("edit_file", arguments)))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit_file", arguments)))
 
     assert output == "OK: edited a.txt"
     assert (folder / "a.txt").read_text(encoding="utf-8") == "one 2"
@@ -70,48 +69,48 @@ def test_run_tool_returns_edit_error_and_leaves_file_unchanged(agent):
     (folder / "a.txt").write_text("x x", encoding="utf-8")
     arguments = '{"path": "a.txt", "old_text": "x", "new_text": "y"}'
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("edit_file", arguments)))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit_file", arguments)))
 
     assert output.startswith("ERROR: old_text must match exactly once")
     assert (folder / "a.txt").read_text(encoding="utf-8") == "x x"
 
 
 def test_run_tool_rejects_unknown_tool(agent):
-    coding_agent, _ = agent
+    coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("delete_file", "{}")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("delete_file", "{}")))
 
     assert output == "ERROR: unknown tool 'delete_file'"
 
 
 def test_run_tool_rejects_malformed_json(agent):
-    coding_agent, _ = agent
+    coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("read_file", "{not json")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", "{not json")))
 
     assert output.startswith("ERROR: invalid tool call")
 
 
 def test_run_tool_rejects_arguments_that_are_not_an_object(agent):
-    coding_agent, _ = agent
+    coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("read_file", '["a.txt"]')))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", '["a.txt"]')))
 
     assert "arguments must be an object with string values" in output
 
 
 def test_run_tool_rejects_non_string_argument_values(agent):
-    coding_agent, _ = agent
+    coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("read_file", '{"path": 1}')))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", '{"path": 1}')))
 
     assert "arguments must be an object with string values" in output
 
 
 def test_run_tool_rejects_missing_required_argument(agent):
-    coding_agent, _ = agent
+    coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("read_file", "{}")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", "{}")))
 
     assert output.startswith("ERROR: invalid tool call")
 
@@ -120,7 +119,7 @@ def test_run_tool_treats_empty_arguments_as_no_arguments(agent):
     coding_agent, folder = agent
     (folder / "a.py").write_text("", encoding="utf-8")
 
-    output = asyncio.run(coding_agent._run_tool("run1", _call("list_files", "")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("list_files", "")))
 
     assert output == "a.py"
 

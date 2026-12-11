@@ -9,8 +9,6 @@ from temporalio import activity
 
 import tools
 
-RUNS = Path(__file__).parent / "runs"
-
 
 def _function(name: str, description: str, *params: str) -> dict:
     return {"type": "function", "function": {
@@ -68,29 +66,29 @@ async def call_llm(model: str, messages: list[dict]) -> dict:
 
 # ValueError becomes text for the model. Other errors are retried by Temporal.
 @activity.defn
-async def list_files(run_id: str) -> str:
-    return tools.list_files(RUNS / run_id)
+async def list_files(workspace: str) -> str:
+    return tools.list_files(Path(workspace))
 
 
 @activity.defn
-async def read_file(run_id: str, path: str) -> str:
+async def read_file(workspace: str, path: str) -> str:
     try:
-        return tools.read_file(RUNS / run_id, path)
+        return tools.read_file(Path(workspace), path)
     except ValueError as error:
         return f"ERROR: {error}"
 
 
 @activity.defn
-async def prepare_edit(run_id: str, path: str, old_text: str, new_text: str) -> dict:
+async def prepare_edit(workspace: str, path: str, old_text: str, new_text: str) -> dict:
     try:
-        return {"content": tools.prepare_edit(RUNS / run_id, path, old_text, new_text)}
+        return {"content": tools.prepare_edit(Path(workspace), path, old_text, new_text)}
     except ValueError as error:
         return {"error": f"ERROR: {error}"}
 
 
 @activity.defn
-async def write_file(run_id: str, path: str, content: str) -> str:
-    tools.write_file(RUNS / run_id, path, content)
+async def write_file(workspace: str, path: str, content: str) -> str:
+    tools.write_file(Path(workspace), path, content)
     return f"OK: edited {path}"
 
 

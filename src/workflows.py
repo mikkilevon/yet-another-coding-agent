@@ -43,7 +43,7 @@ async def _file_activity(fn, *args):
 @workflow.defn
 class CodingAgent:
     @workflow.run
-    async def run(self, run_id: str, model: str, task: str) -> dict:
+    async def run(self, workspace: str, model: str, task: str) -> dict:
         messages = [
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": task},
@@ -65,7 +65,7 @@ class CodingAgent:
                 }
             for call in reply["tool_calls"]:
                 tool_calls.append(tool_call_record(call["function"]))
-                output = await self._run_tool(run_id, call["function"])
+                output = await self._run_tool(workspace, call["function"])
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": output}
                 )
@@ -74,24 +74,24 @@ class CodingAgent:
             "tool_calls": tool_calls,
         }
 
-    async def _run_tool(self, run_id: str, function: dict) -> str:
+    async def _run_tool(self, workspace: str, function: dict) -> str:
         name = function["name"]
         try:
             args = json.loads(function["arguments"] or "{}")
             if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
                 raise ValueError("arguments must be an object with string values")
             if name == "list_files":
-                return await _file_activity(activities.list_files, run_id)
+                return await _file_activity(activities.list_files, workspace)
             if name == "read_file":
-                return await _file_activity(activities.read_file, run_id, args["path"])
+                return await _file_activity(activities.read_file, workspace, args["path"])
             if name == "edit_file":
                 path = args["path"]
                 plan = await _file_activity(
-                    activities.prepare_edit, run_id, path, args["old_text"], args["new_text"]
+                    activities.prepare_edit, workspace, path, args["old_text"], args["new_text"]
                 )
                 if "error" in plan:
                     return plan["error"]
-                return await _file_activity(activities.write_file, run_id, path, plan["content"])
+                return await _file_activity(activities.write_file, workspace, path, plan["content"])
             return f"ERROR: unknown tool '{name}'"
         except (ValueError, KeyError) as error:
             return f"ERROR: invalid tool call: {error!r}"

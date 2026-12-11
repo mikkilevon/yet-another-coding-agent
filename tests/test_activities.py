@@ -7,12 +7,9 @@ import activities
 
 
 @pytest.fixture
-def run_folder(tmp_path, monkeypatch):
-    """Point the activities at a temporary runs folder and return one run's folder."""
-    monkeypatch.setattr(activities, "RUNS", tmp_path)
-    folder = tmp_path / "run1"
-    folder.mkdir()
-    return folder
+def run_folder(tmp_path):
+    """A temporary workspace folder for the activities."""
+    return tmp_path
 
 
 def test_tool_schemas_name_the_three_file_tools():
@@ -32,17 +29,17 @@ def test_tool_schemas_require_their_parameters():
 def test_list_files_lists_run_folder(run_folder):
     (run_folder / "a.py").write_text("", encoding="utf-8")
 
-    assert asyncio.run(activities.list_files("run1")) == "a.py"
+    assert asyncio.run(activities.list_files(str(run_folder))) == "a.py"
 
 
 def test_read_file_returns_content(run_folder):
     (run_folder / "a.txt").write_text("hello", encoding="utf-8")
 
-    assert asyncio.run(activities.read_file("run1", "a.txt")) == "hello"
+    assert asyncio.run(activities.read_file(str(run_folder), "a.txt")) == "hello"
 
 
 def test_read_file_turns_value_error_into_text_for_the_model(run_folder):
-    result = asyncio.run(activities.read_file("run1", "missing.txt"))
+    result = asyncio.run(activities.read_file(str(run_folder), "missing.txt"))
 
     assert result.startswith("ERROR: no file 'missing.txt'")
 
@@ -50,7 +47,7 @@ def test_read_file_turns_value_error_into_text_for_the_model(run_folder):
 def test_prepare_edit_returns_new_content(run_folder):
     (run_folder / "a.txt").write_text("one two", encoding="utf-8")
 
-    result = asyncio.run(activities.prepare_edit("run1", "a.txt", "two", "2"))
+    result = asyncio.run(activities.prepare_edit(str(run_folder), "a.txt", "two", "2"))
 
     assert result == {"content": "one 2"}
 
@@ -58,7 +55,7 @@ def test_prepare_edit_returns_new_content(run_folder):
 def test_prepare_edit_returns_error_text_when_old_text_is_not_unique(run_folder):
     (run_folder / "a.txt").write_text("x x", encoding="utf-8")
 
-    result = asyncio.run(activities.prepare_edit("run1", "a.txt", "x", "y"))
+    result = asyncio.run(activities.prepare_edit(str(run_folder), "a.txt", "x", "y"))
 
     assert result["error"].startswith("ERROR: old_text must match exactly once")
 
@@ -66,7 +63,7 @@ def test_prepare_edit_returns_error_text_when_old_text_is_not_unique(run_folder)
 def test_write_file_writes_and_reports_ok(run_folder):
     (run_folder / "a.txt").write_text("old", encoding="utf-8")
 
-    result = asyncio.run(activities.write_file("run1", "a.txt", "new"))
+    result = asyncio.run(activities.write_file(str(run_folder), "a.txt", "new"))
 
     assert result == "OK: edited a.txt"
     assert (run_folder / "a.txt").read_text(encoding="utf-8") == "new"
@@ -74,7 +71,7 @@ def test_write_file_writes_and_reports_ok(run_folder):
 
 def test_write_file_raises_for_path_outside_run(run_folder):
     with pytest.raises(ValueError, match="outside the workspace"):
-        asyncio.run(activities.write_file("run1", "../escaped.txt", "bad"))
+        asyncio.run(activities.write_file(str(run_folder), "../escaped.txt", "bad"))
 
 
 class _FakeToolCall:
