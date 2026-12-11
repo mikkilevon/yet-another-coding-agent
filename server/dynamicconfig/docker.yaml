@@ -1,0 +1,3 @@
+# Temporal dynamic config. Empty on purpose: the server defaults apply.
+# Add settings here only when you need to change a default, and say why.
+{}

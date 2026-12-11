@@ -45,6 +45,7 @@ services:
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     networks:
       - internal
+
   db:
     image: postgres:16
     restart: unless-stopped
@@ -62,9 +63,115 @@ services:
     networks:
       - internal
 
+  # --- Temporal ---
+  # Its own Postgres, separate from LiteLLM's, so each can be backed up and restored alone.
+  temporal-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${TEMPORAL_POSTGRES_PASSWORD:?set TEMPORAL_POSTGRES_PASSWORD in server/.env}
+      POSTGRES_DB: temporal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - temporal_postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  # One-shot job: creates and upgrades the Temporal databases. Runs before the server starts.
+  # "create" and "setup-schema" fail if they already ran, so their errors are ignored.
+  # "update-schema" is safe to repeat and must succeed.
+  temporal-schema:
+    image: temporalio/admin-tools:${TEMPORAL_VERSION:?set TEMPORAL_VERSION in server/.env}
+    restart: "no"
+    depends_on:
+      temporal-db:
+        condition: service_healthy
+    environment:
+      SQL_PASSWORD: ${TEMPORAL_POSTGRES_PASSWORD}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        T="temporal-sql-tool --plugin postgres12 --ep temporal-db -u temporal -p 5432";
+        $$T --db temporal create || true;
+        $$T --db temporal setup-schema -v 0.0 || true;
+        $$T --db temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned || exit 1;
+        $$T --db temporal_visibility create || true;
+        $$T --db temporal_visibility setup-schema -v 0.0 || true;
+        $$T --db temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned || exit 1
+    networks:
+      - internal
+
+  temporal:
+    image: temporalio/server:${TEMPORAL_VERSION:?set TEMPORAL_VERSION in server/.env}
+    restart: unless-stopped
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: temporal-db
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_POSTGRES_PASSWORD}
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+      # Must be set before the first start and cannot be changed later.
+      NUM_HISTORY_SHARDS: "512"
+      # Schema is managed by temporal-schema, not by the server on startup.
+      SKIP_SCHEMA_SETUP: "true"
+    volumes:
+      # The server reads this file at startup and fails without it.
+      - ./dynamicconfig:/etc/temporal/config/dynamicconfig:ro
+    # Workers and the CLI connect here. Published only on TEMPORAL_BIND_IP (default: this machine).
+    ports:
+      - "${TEMPORAL_BIND_IP:-127.0.0.1}:7233:7233"
+    networks:
+      - internal
+
+  # Creates the namespace the agent uses. Safe to repeat: it only creates it when missing.
+  temporal-namespace:
+    image: temporalio/admin-tools:${TEMPORAL_VERSION:?set TEMPORAL_VERSION in server/.env}
+    restart: "no"
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-harness}
+      TEMPORAL_RETENTION: ${TEMPORAL_RETENTION:-7d}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        for i in $$(seq 1 30); do
+        temporal operator namespace describe --address temporal:7233 --namespace "$$TEMPORAL_NAMESPACE" >/dev/null 2>&1 && exit 0;
+        temporal operator namespace create --address temporal:7233 --namespace "$$TEMPORAL_NAMESPACE" --retention "$$TEMPORAL_RETENTION" && exit 0;
+        sleep 2;
+        done;
+        exit 1
+    networks:
+      - internal
+
+  # Web UI for workflow history. Private: published only on TEMPORAL_BIND_IP.
+  # Temporal OSS has no login here, so keep it off the public internet.
+  temporal-ui:
+    image: temporalio/ui:${TEMPORAL_UI_VERSION:?set TEMPORAL_UI_VERSION in server/.env}
+    restart: unless-stopped
+    depends_on:
+      - temporal
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      - "${TEMPORAL_BIND_IP:-127.0.0.1}:8233:8080"
+    networks:
+      - internal
+
 networks:
   internal:
 
 volumes:
   ollama_data:
   postgres_data:
+  temporal_postgres_data:
