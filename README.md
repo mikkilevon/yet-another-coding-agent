@@ -53,11 +53,11 @@ Temporal worker  ---+--- model calls  -------->                 -->  OpenAI / Cl
 |---|---|---|
 | 1 | One-tool loop on Temporal, with recovery after a worker crash | Done |
 | 2 | Find and edit files, with an eval suite and hidden tests | In progress |
-| 3 | `run_command` tool | Planned |
-| 4 | Token, time and cost logging, and context trimming | Planned |
+| 3 | `run_command` tool, with each command approved by the user through a Temporal Update ([ADR 0001](docs/adr/0001-commands-need-approval.md)) | In progress |
+| 4 | Token, time and cost logging, and context trimming. Runs have no step limit, so a long run stops at Temporal's history limit (about 50 MB) until trimming lands. | Planned |
 | 5 | Routing between local and cloud models | Planned |
 | 6 | Configuration file ingestion | Planned |
-| 7 | Human approval and questions through Temporal signals | Planned |
+| 7 | Questions to the user, and approval for actions other than commands | Planned |
 | 8 | Real repositories: git worktrees and diffs for review | Planned |
 | 9 | Installable CLI that works on the current folder | Planned |
 
