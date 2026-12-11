@@ -1,0 +1,28 @@
+"""Run this in its own terminal and leave it running."""
+import asyncio
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from temporalio.client import Client
+from temporalio.worker import Worker
+
+import activities
+from workflows import TASK_QUEUE, CodingAgent
+
+
+async def main() -> None:
+    load_dotenv(Path(__file__).parent.parent / ".env")
+    client = await Client.connect(os.getenv("TEMPORAL_ADDRESS", "localhost:7233"))
+    print("Worker running, Ctrl+C to stop")
+    await Worker(
+        client,
+        task_queue=TASK_QUEUE,
+        workflows=[CodingAgent],
+        activities=activities.ALL,
+        max_concurrent_activities=1,
+    ).run()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
