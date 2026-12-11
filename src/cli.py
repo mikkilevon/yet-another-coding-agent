@@ -4,7 +4,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from temporalio.client import Client
 
-from workflows import TASK_QUEUE, CodingAgent
+from workflows import TASK_QUEUE, CodingAgent, RunInput
 
 
 def git(folder: Path, *args: str) -> str:
@@ -34,7 +34,7 @@ async def main() -> None:
         namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
     )
     result = await client.execute_workflow(
-        CodingAgent.run, args=[str(folder), args.model, args.task],
+        CodingAgent.run, args=[RunInput(workspace=str(folder), model=args.model, task=args.task)],
         id=f"agent-{uuid.uuid4().hex[:8]}", task_queue=TASK_QUEUE,
     )
     print(result["answer"])

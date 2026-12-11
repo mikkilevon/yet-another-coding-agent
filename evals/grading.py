@@ -53,6 +53,7 @@ class Case:
     required_reads: tuple[str, ...]
     answer_excludes: tuple[str, ...]
     judge: JudgeSpec | None
+    max_steps: int | None
 
 
 def load_case(case_dir: Path) -> Case:
@@ -78,7 +79,16 @@ def load_case(case_dir: Path) -> Case:
         required_reads=tuple(data.get("required_reads", [])),
         answer_excludes=tuple(data.get("answer_excludes", [])),
         judge=_load_judge(case_file, data.get("judge")),
+        max_steps=_load_max_steps(case_file, data.get("max_steps")),
     )
+
+
+def _load_max_steps(case_file: Path, value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{case_file}: max_steps must be a whole number of at least 1")
+    return value
 
 
 def _load_judge(case_file: Path, data: dict | None) -> JudgeSpec | None:
@@ -121,13 +131,15 @@ def grade(
     after: dict[str, bytes],
     check_passed: bool,
     answer: str,
-    finished: bool,
+    stop_reason: str,
+    max_steps: int | None,
     tool_calls: list[dict],
     judge_outcome: Verdict | JudgeError | None,
 ) -> list[str]:
     """Return the reasons the run failed. An empty list means it passed.
 
-    judge_outcome is the judge's verdict on case.judge, or the error that stopped it.
+    stop_reason is "answered" or "step_limit". judge_outcome is the judge's verdict on
+    case.judge, or the error that stopped it.
     """
     failures = []
     for path in sorted(changed_paths(before, after) - set(case.allowed_changes)):
@@ -135,14 +147,21 @@ def grade(
     for path in case.protected:
         if _differs(before, after, path):
             failures.append(f"protected file was edited or deleted: {path}")
-    if not finished:
-        failures.append("run did not finish")
+    failures.extend(_stop_failures(stop_reason, max_steps))
     failures.extend(_read_failures(case.required_reads, tool_calls))
     failures.extend(_check_failures(case.expect_check, check_passed))
     failures.extend(_answer_failures(case, answer))
     if case.judge is not None and answer.strip():
         failures.extend(_judge_failures(case.judge, judge_outcome))
     return failures
+
+
+def _stop_failures(stop_reason: str, max_steps: int | None) -> list[str]:
+    if stop_reason == "step_limit":
+        return [f"step limit ({max_steps}) reached"]
+    if stop_reason != "answered":
+        return ["run did not finish"]
+    return []
 
 
 def _judge_failures(spec: JudgeSpec, outcome: Verdict | JudgeError | None) -> list[str]:
