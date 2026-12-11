@@ -30,7 +30,7 @@ from grading import (  # noqa: E402
     Case, JudgeError, Verdict, check_judge_is_not_agent, grade, load_case, snapshot,
 )
 from judge import JUDGE_MODEL, ask_judge  # noqa: E402
-from records import group_records, new_run_id, pass_counts, prompt_hash  # noqa: E402
+from records import group_records, new_batch_id, pass_counts, prompt_hash  # noqa: E402
 from workflows import SYSTEM, TASK_QUEUE, CodingAgent, RunInput  # noqa: E402
 from workspace import prepare_workdir, remove_tree  # noqa: E402
 
@@ -54,7 +54,7 @@ def run_info_for() -> dict:
     """Fields that tie every record of one invocation to the code and prompt it ran."""
     commit, dirty = git_state(ROOT)
     return {
-        "run_id": new_run_id(),
+        "batch_id": new_batch_id(),
         "commit": commit,
         "dirty": dirty,
         "prompt_hash": prompt_hash(SYSTEM, TOOLS),
@@ -141,10 +141,10 @@ def append_result(record: dict) -> None:
 
 
 def print_summary(records: list[dict]) -> None:
-    for (run_id, model), group in group_records(records).items():
+    for (batch_id, model), group in group_records(records).items():
         first = group[0]
         dirty = "+dirty" if first.get("dirty") else ""
-        print(f"\nrun {run_id}  model {model}  commit {first.get('commit', '?')}{dirty}  "
+        print(f"\nbatch {batch_id}  model {model}  commit {first.get('commit', '?')}{dirty}  "
               f"prompt {first.get('prompt_hash', '?')}")
         print("case                          passed")
         counts = pass_counts(group)
@@ -165,7 +165,7 @@ async def run_all(case_dirs: list[Path], model: str, trials: int, max_steps: int
         connect_timeout=timedelta(seconds=10),
     )
     run_info = run_info_for()
-    print(f"run {run_info['run_id']}  commit {run_info['commit']}"
+    print(f"batch {run_info['batch_id']}  commit {run_info['commit']}"
           f"{'+dirty' if run_info['dirty'] else ''}  prompt {run_info['prompt_hash']}", flush=True)
     records = []
     for case_dir in case_dirs:

@@ -1,13 +1,13 @@
-"""Pure helpers for result records: run ids, prompt hashes and the summary grouping."""
+"""Pure helpers for result records: batch ids, prompt hashes and the summary grouping."""
 import hashlib
 import json
 import uuid
 from datetime import datetime, timezone
 
-NO_RUN_ID = "(none)"
+NO_BATCH_ID = "(none)"
 
 
-def new_run_id(now: datetime | None = None) -> str:
+def new_batch_id(now: datetime | None = None) -> str:
     """Sortable by start time, unique per invocation."""
     moment = now if now is not None else datetime.now(timezone.utc)
     return f"{moment:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:4]}"
@@ -20,10 +20,14 @@ def prompt_hash(system: str, tools: list[dict]) -> str:
 
 
 def group_records(records: list[dict]) -> dict[tuple[str, str], list[dict]]:
-    """Group by (run_id, model), in order of first appearance. Old records have no run_id."""
+    """Group by (batch_id, model), in order of first appearance.
+
+    Records from before the rename have run_id instead; records older still have neither.
+    """
     groups: dict[tuple[str, str], list[dict]] = {}
     for record in records:
-        key = (record.get("run_id", NO_RUN_ID), record["model"])
+        batch = record.get("batch_id") or record.get("run_id") or NO_BATCH_ID
+        key = (batch, record["model"])
         groups.setdefault(key, []).append(record)
     return groups
 
