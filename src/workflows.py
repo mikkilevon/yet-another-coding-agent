@@ -5,12 +5,18 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     import activities
 
 TASK_QUEUE = "agent-harness"
 RETRY = RetryPolicy(maximum_attempts=3)
+# A command may not be safe to repeat, so it is never retried. See docs/adr/0001-commands-need-approval.md.
+COMMAND_RETRY = RetryPolicy(maximum_attempts=1)
+NOT_FINISHED_TEXT = (
+    "NOT FINISHED: the worker stopped while the command ran. It may have partly run."
+)
 SYSTEM = (
     "You are a coding agent working in a software repository. "
     "Start by reading the project instructions and exploring the relevant code. Do not guess "
@@ -86,6 +92,18 @@ class CodingAgent:
             "stop_reason": "step_limit", "steps": step, "answer": "step limit reached",
             "tool_calls": tool_calls,
         }
+
+    async def _execute_command(self, workspace: str, command: str) -> str:
+        try:
+            return await workflow.execute_activity(
+                activities.Activities.run_command,
+                args=[workspace, command],
+                start_to_close_timeout=timedelta(seconds=150),
+                heartbeat_timeout=timedelta(seconds=15),
+                retry_policy=COMMAND_RETRY,
+            )
+        except ActivityError:
+            return NOT_FINISHED_TEXT
 
     async def _run_tool(self, workspace: str, function: dict) -> str:
         name = function["name"]

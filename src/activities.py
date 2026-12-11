@@ -1,5 +1,10 @@
 """Everything that touches the outside world."""
 import asyncio
+import contextlib
+import os
+import signal
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -31,17 +36,69 @@ TOOLS = [
 ]
 
 
+READ_GRACE_SECONDS = 5
+
+
 async def _heartbeat() -> None:
     while True:
         activity.heartbeat()
         await asyncio.sleep(3)
 
 
+async def _copy(stream: asyncio.StreamReader, sink: bytearray) -> None:
+    """Copy output as it arrives, so the part before a timeout is kept."""
+    while chunk := await stream.read(4096):
+        sink.extend(chunk)
+
+
+def _group_options() -> dict:
+    """Start the shell in its own process group, so a timeout can stop everything it started."""
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _kill_tree(process: asyncio.subprocess.Process) -> None:
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                       capture_output=True, check=False)
+        return
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+async def _run_shell(workspace: Path, command: str, timeout: float) -> tuple[int | None, str, bool]:
+    """Run a command line in the workspace. Return the exit code, the output and whether it timed out."""
+    process = await asyncio.create_subprocess_exec(
+        *tools.shell_argv(command, sys.platform),
+        cwd=workspace,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        **_group_options(),
+    )
+    output = bytearray()
+    reader = asyncio.create_task(_copy(process.stdout, output))
+    timed_out = False
+    try:
+        await asyncio.wait_for(process.wait(), timeout)
+    except asyncio.TimeoutError:
+        timed_out = True
+        _kill_tree(process)
+        await process.wait()
+    with contextlib.suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(reader, READ_GRACE_SECONDS)
+    exit_code = None if timed_out else process.returncode
+    return exit_code, output.decode("utf-8", errors="replace"), timed_out
+
+
 class Activities:
     """The activities, built from settings. The worker registers the bound methods of one instance."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings,
+                 command_timeout: float = tools.COMMAND_TIMEOUT_SECONDS) -> None:
         self._settings = settings
+        self._command_timeout = command_timeout
 
     @activity.defn
     async def call_llm(self, model: str, messages: list[dict]) -> dict:
@@ -94,5 +151,17 @@ class Activities:
         tools.write_file(Path(workspace), path, content)
         return f"OK: edited {path}"
 
+    @activity.defn
+    async def run_command(self, workspace: str, command: str) -> str:
+        beat = asyncio.create_task(_heartbeat())
+        try:
+            exit_code, output, timed_out = await _run_shell(
+                Path(workspace), command, self._command_timeout
+            )
+        finally:
+            beat.cancel()
+        return tools.format_command_result(exit_code, output, timed_out)
+
     def all(self) -> list[Callable]:
-        return [self.call_llm, self.list_files, self.read_file, self.prepare_edit, self.write_file]
+        return [self.call_llm, self.list_files, self.read_file, self.prepare_edit,
+                self.write_file, self.run_command]

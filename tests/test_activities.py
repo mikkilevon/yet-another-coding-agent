@@ -1,4 +1,6 @@
 import asyncio
+import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -83,6 +85,77 @@ def test_write_file_writes_and_reports_ok(run_folder, acts):
 def test_write_file_raises_for_path_outside_run(run_folder, acts):
     with pytest.raises(ValueError, match="outside the workspace"):
         asyncio.run(acts.write_file(str(run_folder), "../escaped.txt", "bad"))
+
+
+def _say(text: str) -> str:
+    """A shell command that prints text, in the shell the platform uses."""
+    return f"Write-Output '{text}'" if sys.platform == "win32" else f"echo '{text}'"
+
+
+@pytest.fixture
+def no_heartbeat(monkeypatch):
+    monkeypatch.setattr(activities.activity, "heartbeat", lambda *args, **kwargs: None)
+
+
+def test_run_command_returns_exit_code_and_output(run_folder, acts, no_heartbeat):
+    result = asyncio.run(acts.run_command(str(run_folder), _say("hello")))
+
+    assert result == "exit code: 0\nhello"
+
+
+def test_run_command_merges_stderr_into_the_output(run_folder, acts, no_heartbeat):
+    command = ("[Console]::Error.WriteLine('oops')" if sys.platform == "win32"
+               else "echo oops 1>&2")
+
+    result = asyncio.run(acts.run_command(str(run_folder), command))
+
+    assert "oops" in result
+
+
+def test_run_command_reports_a_non_zero_exit_code(run_folder, acts, no_heartbeat):
+    command = "exit 3"
+
+    result = asyncio.run(acts.run_command(str(run_folder), command))
+
+    assert result == "exit code: 3"
+
+
+def test_run_command_runs_in_the_workspace(run_folder, acts, no_heartbeat):
+    command = "(Get-Location).Path" if sys.platform == "win32" else "pwd"
+
+    result = asyncio.run(acts.run_command(str(run_folder), command))
+
+    assert str(run_folder) in result
+
+
+def test_run_command_trims_long_output_to_head_and_tail(run_folder, acts, no_heartbeat):
+    command = ("Write-Output ('x' * 5000)" if sys.platform == "win32"
+               else "head -c 5000 /dev/zero | tr '\\0' x")
+
+    result = asyncio.run(acts.run_command(str(run_folder), command))
+
+    assert "chars cut ..." in result
+    assert len(result) < 4100
+
+
+def test_run_command_timeout_kills_the_child_processes_too(run_folder, no_heartbeat):
+    """The grandchild would write a flag file after 2 s. The kill must stop it first."""
+    flag = run_folder / "flag.txt"  # the command runs in run_folder, so the relative path matches
+    if sys.platform == "win32":
+        command = ("Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command',"
+                   "'Start-Sleep -Seconds 2; Set-Content -Path flag.txt -Value x'; "
+                   "Start-Sleep -Seconds 30")
+    else:
+        command = "(sleep 2; echo x > flag.txt) & sleep 30"
+    short = activities.Activities(_settings(), command_timeout=1)
+
+    started = time.monotonic()
+    result = asyncio.run(short.run_command(str(run_folder), command))
+    time.sleep(3)
+
+    assert result.startswith("TIMED OUT after 120s")
+    assert time.monotonic() - started < 25
+    assert not flag.exists()
 
 
 class _FakeToolCall:

@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+from temporalio.exceptions import ActivityError
 
 import activities
 import workflows
@@ -213,3 +214,38 @@ def test_run_without_max_steps_is_not_limited(agent, model_replies):
 
     assert result["stop_reason"] == "answered"
     assert result["steps"] == 16
+
+
+def _activity_error() -> ActivityError:
+    return ActivityError("worker stopped", scheduled_event_id=1, started_event_id=2,
+                         identity="test", activity_type="run_command", activity_id="1",
+                         retry_state=None)
+
+
+def test_execute_command_returns_the_command_output(agent, monkeypatch):
+    coding_agent, folder = agent
+
+    async def run_activity(fn, args, **kwargs):
+        assert fn is activities.Activities.run_command
+        assert args == [str(folder), "pytest -q"]
+        return "exit code: 0\nok"
+
+    monkeypatch.setattr(workflows.workflow, "execute_activity", run_activity)
+
+    result = asyncio.run(coding_agent._execute_command(str(folder), "pytest -q"))
+
+    assert result == "exit code: 0\nok"
+
+
+def test_execute_command_turns_a_failed_activity_into_not_finished_text(agent, monkeypatch):
+    coding_agent, folder = agent
+
+    async def fail(fn, args, **kwargs):
+        raise _activity_error()
+
+    monkeypatch.setattr(workflows.workflow, "execute_activity", fail)
+
+    result = asyncio.run(coding_agent._execute_command(str(folder), "pytest -q"))
+
+    assert result == workflows.NOT_FINISHED_TEXT
+    assert result.startswith("NOT FINISHED: the worker stopped while the command ran.")
