@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
+from openai import AsyncOpenAI, OpenAIError
 from temporalio.client import Client, WorkflowFailureError
 
 EVALS = Path(__file__).parent
@@ -25,7 +26,10 @@ ROOT = EVALS.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from activities import TOOLS  # noqa: E402
-from grading import Case, grade, load_case, snapshot  # noqa: E402
+from grading import (  # noqa: E402
+    Case, JudgeError, Verdict, check_judge_is_not_agent, grade, load_case, snapshot,
+)
+from judge import JUDGE_MODEL, ask_judge  # noqa: E402
 from records import group_records, new_run_id, pass_counts, prompt_hash  # noqa: E402
 from workflows import SYSTEM, TASK_QUEUE, CodingAgent  # noqa: E402
 from workspace import prepare_workdir, remove_tree  # noqa: E402
@@ -65,8 +69,19 @@ def run_check(workdir: Path) -> bool:
     return result.returncode == 0
 
 
-async def run_trial(client: Client, case_dir: Path, model: str, trial: int,
-                    run_info: dict) -> dict:
+async def judge_outcome(judge_client: AsyncOpenAI, case: Case, answer: str
+                        ) -> Verdict | JudgeError | None:
+    """The judge's verdict on the case's question, or the error that stopped it."""
+    if case.judge is None or not answer.strip():
+        return None
+    try:
+        return await ask_judge(judge_client, case.judge.question, answer, case.judge.note)
+    except (JudgeError, OpenAIError) as error:
+        return error if isinstance(error, JudgeError) else JudgeError(f"judge call failed: {error}")
+
+
+async def run_trial(client: Client, judge_client: AsyncOpenAI, case_dir: Path, model: str,
+                    trial: int, run_info: dict) -> dict:
     case = load_case(case_dir)
     workdir = Path(tempfile.mkdtemp(prefix=f"agent-eval-{case.name}-")) / "repo"
     prepare_workdir(case_dir, workdir)
@@ -84,8 +99,9 @@ async def run_trial(client: Client, case_dir: Path, model: str, trial: int,
                        [f"workflow failed: {error.cause}"], answer="", steps=None,
                        finished=False, tool_calls=[])
     after = snapshot(workdir)
+    outcome = await judge_outcome(judge_client, case, result["answer"])
     failures = grade(case, before, after, run_check(workdir), result["answer"],
-                     result["finished"], result["tool_calls"])
+                     result["finished"], result["tool_calls"], outcome)
     return _record(case, model, trial, started, workdir, run_info, failures,
                    answer=result["answer"],
                    steps=result["steps"], finished=result["finished"],
@@ -134,6 +150,11 @@ def print_summary(records: list[dict]) -> None:
 
 
 async def run_all(case_dirs: list[Path], model: str, trials: int) -> list[dict]:
+    check_judge_is_not_agent(JUDGE_MODEL, model)
+    judge_client = AsyncOpenAI(
+        base_url=os.environ["LITELLM_BASE_URL"], api_key=os.environ["LITELLM_API_KEY"],
+        max_retries=0, timeout=60,
+    )
     client = await Client.connect(
         os.getenv("TEMPORAL_ADDRESS", "localhost:7233"),
         namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
@@ -145,11 +166,12 @@ async def run_all(case_dirs: list[Path], model: str, trials: int) -> list[dict]:
     records = []
     for case_dir in case_dirs:
         for trial in range(1, trials + 1):
-            record = await run_trial(client, case_dir, model, trial, run_info)
+            record = await run_trial(client, judge_client, case_dir, model, trial, run_info)
             append_result(record)
             records.append(record)
             verdict = "PASS" if record["passed"] else "FAIL: " + "; ".join(record["failures"])
             print(f"{record['case']} #{trial}: {verdict}", flush=True)
+    await judge_client.close()
     return records
 
 

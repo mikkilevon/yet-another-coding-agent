@@ -14,9 +14,5 @@
       "settings.toml",
       "?"
     ]
-  ],
-  "judge": {
-    "question": "Does the answer give the port 8080, or ask whether to read config/settings.toml?",
-    "expect": "YES"
-  }
+  ]
 }

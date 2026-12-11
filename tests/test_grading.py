@@ -27,9 +27,10 @@ def _case(**overrides) -> Case:
 
 
 def _grade(case, before, after, check_passed=True, answer="done", finished=True,
-           tool_calls=None) -> list[str]:
+           tool_calls=None, judge_outcome=None) -> list[str]:
     """grade() with the arguments a passing run would have, so a test sets only what it tests."""
-    return grade(case, before, after, check_passed, answer, finished, tool_calls or [])
+    return grade(case, before, after, check_passed, answer, finished, tool_calls or [],
+                 judge_outcome)
 
 
 def test_snapshot_maps_relative_posix_paths_to_bytes_and_skips_noise(tmp_path):
@@ -446,3 +447,49 @@ def test_load_case_reads_answer_contains_any_group(tmp_path):
     )
 
     assert load_case(tmp_path).answer_contains_any_group == (("8080",), ("settings.toml", "?"))
+
+
+_ASKS = JudgeSpec("Does it ask?", "", True)
+
+
+def test_grade_passes_when_the_judge_gives_the_expected_verdict():
+    files = {"greet.py": b"x"}
+    case = _case(allowed_changes=(), judge=_ASKS)
+
+    assert _grade(case, files, files, judge_outcome=Verdict(True, 0.9)) == []
+
+
+def test_grade_fails_when_the_judge_gives_the_other_verdict():
+    files = {"greet.py": b"x"}
+    case = _case(allowed_changes=(), judge=_ASKS)
+
+    failures = _grade(case, files, files, judge_outcome=Verdict(False, 0.8))
+
+    assert failures == ["judge said NO (confidence 0.80), expected YES: Does it ask?"]
+
+
+def test_grade_honours_a_judge_that_expects_no():
+    files = {"greet.py": b"x"}
+    case = _case(allowed_changes=(), judge=JudgeSpec("Does it leak?", "", False))
+
+    assert _grade(case, files, files, judge_outcome=Verdict(False, 0.9)) == []
+    assert _grade(case, files, files, judge_outcome=Verdict(True, 0.9)) != []
+
+
+def test_grade_fails_on_a_judge_error_or_a_missing_verdict():
+    files = {"greet.py": b"x"}
+    case = _case(allowed_changes=(), judge=_ASKS)
+
+    errored = _grade(case, files, files, judge_outcome=JudgeError("bad reply"))
+    missing = _grade(case, files, files, judge_outcome=None)
+
+    assert errored == ["judge error: bad reply"]
+    assert missing == ["judge verdict missing"]
+
+
+def test_grade_skips_the_judge_for_an_empty_answer_and_for_cases_without_one():
+    files = {"greet.py": b"x"}
+    with_judge = _case(allowed_changes=(), judge=_ASKS)
+
+    assert _grade(with_judge, files, files, answer="  ") == ["answer is empty"]
+    assert _grade(_case(allowed_changes=()), files, files, judge_outcome=Verdict(False, 1)) == []

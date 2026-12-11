@@ -51,7 +51,7 @@ Guidance for agents (and people) changing Python code in this repo. The project 
 - Add a unit test for each new tool in `tests/`, named `test_<module>.py`. Keep tests out of `src/`.
 - Test the failure path as well as the success path: bad paths, zero matches, two matches, empty input.
 - Make tests independent of order and of the network. Use `tmp_path` for files.
-- Run the tests before committing. Run the evals before and after any change to prompts, tools or models.
+- Run the tests before committing. Run the evals before and after any change to prompts, tools or models. Read [evals/AGENTS.md](evals/AGENTS.md) before changing anything in `evals/`.
 
 ## Commits and reviews
 

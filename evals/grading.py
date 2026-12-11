@@ -2,6 +2,8 @@
 
 Pure logic: no Temporal, no model, no subprocess. Tested in tests/test_grading.py.
 """
+from __future__ import annotations
+
 import hashlib
 import json
 import posixpath
@@ -121,8 +123,12 @@ def grade(
     answer: str,
     finished: bool,
     tool_calls: list[dict],
+    judge_outcome: Verdict | JudgeError | None,
 ) -> list[str]:
-    """Return the reasons the run failed. An empty list means it passed."""
+    """Return the reasons the run failed. An empty list means it passed.
+
+    judge_outcome is the judge's verdict on case.judge, or the error that stopped it.
+    """
     failures = []
     for path in sorted(changed_paths(before, after) - set(case.allowed_changes)):
         failures.append(f"changed file not in allowed_changes: {path}")
@@ -134,7 +140,23 @@ def grade(
     failures.extend(_read_failures(case.required_reads, tool_calls))
     failures.extend(_check_failures(case.expect_check, check_passed))
     failures.extend(_answer_failures(case, answer))
+    if case.judge is not None and answer.strip():
+        failures.extend(_judge_failures(case.judge, judge_outcome))
     return failures
+
+
+def _judge_failures(spec: JudgeSpec, outcome: Verdict | JudgeError | None) -> list[str]:
+    """A judge error or a missing verdict fails the run: a grading error is never a pass."""
+    if outcome is None:
+        return ["judge verdict missing"]
+    if isinstance(outcome, JudgeError):
+        return [f"judge error: {outcome}"]
+    if outcome.is_yes != spec.expect_yes:
+        said = "YES" if outcome.is_yes else "NO"
+        expected = "YES" if spec.expect_yes else "NO"
+        return [f"judge said {said} (confidence {outcome.confidence:.2f}), expected {expected}: "
+                f"{spec.question}"]
+    return []
 
 
 def _read_failures(required_reads: tuple[str, ...], tool_calls: list[dict]) -> list[str]:
