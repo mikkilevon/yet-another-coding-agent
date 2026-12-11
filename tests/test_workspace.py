@@ -1,0 +1,45 @@
+import subprocess
+
+import pytest
+
+from workspace import prepare_workdir, remove_tree
+
+
+def test_prepare_workdir_copies_fixture_without_case_json_and_commits_it(tmp_path):
+    case_dir = tmp_path / "case"
+    (case_dir / "pkg").mkdir(parents=True)
+    (case_dir / "case.json").write_text("{}", encoding="utf-8")
+    (case_dir / "pkg" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    workdir = tmp_path / "work" / "repo"
+
+    prepare_workdir(case_dir, workdir)
+
+    assert (workdir / "pkg" / "a.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert not (workdir / "case.json").exists()
+    status = subprocess.run(
+        ["git", "-C", str(workdir), "status", "--porcelain"],
+        capture_output=True, text=True, encoding="utf-8", check=True,
+    ).stdout
+    assert status == ""
+
+
+def test_prepare_workdir_refuses_an_existing_folder(tmp_path):
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    workdir = tmp_path / "repo"
+    workdir.mkdir()
+
+    with pytest.raises(FileExistsError, match="remove it first"):
+        prepare_workdir(case_dir, workdir)
+
+
+def test_remove_tree_deletes_a_git_repo_with_read_only_objects(tmp_path):
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "a.py").write_text("x = 1\n", encoding="utf-8")
+    workdir = tmp_path / "repo"
+    prepare_workdir(case_dir, workdir)
+
+    remove_tree(tmp_path / "repo")
+
+    assert not workdir.exists()
