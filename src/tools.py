@@ -57,6 +57,11 @@ COMMAND_TIMEOUT_SECONDS = 120
 HEAD_CHARS = 1000
 
 
+def shell_name(platform: str) -> str:
+    """The name of the shell that runs commands on this platform."""
+    return "PowerShell" if platform == "win32" else "sh"
+
+
 def shell_argv(command: str, platform: str) -> list[str]:
     """The program and arguments that run a command line in the workspace's shell."""
     if platform == "win32":

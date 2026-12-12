@@ -28,17 +28,19 @@ def _function(name: str, description: str, *params: str) -> dict:
     }}
 
 
+def run_command_tool(platform: str) -> dict:
+    """The run_command schema, naming only the shell this platform uses."""
+    return _function("run_command",
+                     f"Run one shell command in the project folder. The shell is {tools.shell_name(platform)}.",
+                     "command", "reason")
+
+
 TOOLS = [
     _function("list_files", "List all files in the project."),
     _function("read_file", "Read a file. Path is relative to the project root.", "path"),
     _function("edit_file", "Replace text old_text, which must occur exactly once, with new_text, on file at path.",
               "path", "old_text", "new_text"),
-    _function("run_command",
-              "Run one shell command in the project folder and return its exit code and output. "
-              "The shell is PowerShell on Windows and sh elsewhere. The user must approve each "
-              "command. To check your work, find the project's test command in its README or "
-              "AGENTS.md. Give a one-sentence reason for the command.",
-              "command", "reason"),
+    run_command_tool(sys.platform),
 ]
 
 

@@ -40,6 +40,19 @@ def test_tool_schemas_require_their_parameters():
     assert by_name["run_command"]["required"] == ["command", "reason"]
 
 
+def test_run_command_description_names_only_windows_shell_on_windows():
+    description = activities.run_command_tool("win32")["function"]["description"]
+
+    assert description.endswith("The shell is PowerShell.")
+
+
+def test_run_command_description_names_only_sh_elsewhere():
+    description = activities.run_command_tool("linux")["function"]["description"]
+
+    assert description.endswith("The shell is sh.")
+    assert "PowerShell" not in description
+
+
 def test_list_files_lists_run_folder(run_folder, acts):
     (run_folder / "a.py").write_text("", encoding="utf-8")
 
