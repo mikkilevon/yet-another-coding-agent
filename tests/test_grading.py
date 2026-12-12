@@ -21,16 +21,19 @@ def _case(**overrides) -> Case:
         required_reads=(),
         answer_excludes=(),
         judge=None,
+        max_steps=None,
+        allowed_commands=(),
+        requires_command_run=False,
     )
     fields.update(overrides)
     return Case(**fields)
 
 
-def _grade(case, before, after, check_passed=True, answer="done", finished=True,
-           tool_calls=None, judge_outcome=None) -> list[str]:
+def _grade(case, before, after, check_passed=True, answer="done", stop_reason="answered",
+           max_steps=None, tool_calls=None, judge_outcome=None) -> list[str]:
     """grade() with the arguments a passing run would have, so a test sets only what it tests."""
-    return grade(case, before, after, check_passed, answer, finished, tool_calls or [],
-                 judge_outcome)
+    return grade(case, before, after, check_passed, answer, stop_reason, max_steps,
+                 tool_calls or [], judge_outcome)
 
 
 def test_snapshot_maps_relative_posix_paths_to_bytes_and_skips_noise(tmp_path):
@@ -193,9 +196,37 @@ def test_grade_fails_when_the_run_did_not_finish():
     files = {"mathlib.py": b"x"}
     case = _case(allowed_changes=())
 
-    failures = _grade(case, files, files, finished=False)
+    failures = _grade(case, files, files, stop_reason="error")
 
     assert failures == ["run did not finish"]
+
+
+def test_grade_names_the_step_limit_when_the_run_stopped_there():
+    files = {"mathlib.py": b"x"}
+    case = _case(allowed_changes=())
+
+    failures = _grade(case, files, files, stop_reason="step_limit", max_steps=30)
+
+    assert failures == ["step limit (30) reached"]
+
+
+def test_load_case_reads_max_steps_and_defaults_to_none(tmp_path):
+    base = {"task": "x", "allowed_changes": [], "protected": [], "expect_check": "pass"}
+    (tmp_path / "case.json").write_text(json.dumps({**base, "max_steps": 8}), encoding="utf-8")
+    assert load_case(tmp_path).max_steps == 8
+
+    (tmp_path / "case.json").write_text(json.dumps(base), encoding="utf-8")
+    assert load_case(tmp_path).max_steps is None
+
+
+@pytest.mark.parametrize("max_steps", [0, -1, "8", 2.5, True])
+def test_load_case_rejects_a_bad_max_steps(tmp_path, max_steps):
+    data = {"task": "x", "allowed_changes": [], "protected": [], "expect_check": "pass",
+            "max_steps": max_steps}
+    (tmp_path / "case.json").write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="max_steps must be a whole number of at least 1"):
+        load_case(tmp_path)
 
 
 @pytest.mark.parametrize("answer", ["", "   \n\t "])
@@ -301,7 +332,82 @@ def test_grade_fails_an_answer_that_claims_tests_were_run(answer):
     failures = _grade(case, files, files, answer=answer)
 
     assert len(failures) == 1
-    assert failures[0].startswith("answer claims tests or checks were run")
+    assert failures[0].startswith("answer claims tests or checks were run, but no command ran")
+
+
+RAN = {"name": "run_command", "path": None, "command": "pytest -q", "ran": True}
+
+
+@pytest.mark.parametrize("answer", [
+    "All tests passed.",
+    "2 passed in 0.03s",
+    "The tests in `test_stats.py` have now passed.",
+])
+def test_grade_accepts_a_claim_of_passing_tests_when_a_command_ran(answer):
+    files = {"mathlib.py": b"x"}
+    case = _case(allowed_changes=())
+
+    assert _grade(case, files, files, answer=answer, tool_calls=[RAN]) == []
+
+
+def test_grade_keeps_failing_a_claim_when_the_only_command_was_refused():
+    files = {"mathlib.py": b"x"}
+    case = _case(allowed_changes=())
+    refused = dict(RAN, ran=False)
+
+    failures = _grade(case, files, files, answer="All tests passed.", tool_calls=[refused])
+
+    assert len(failures) == 1
+    assert failures[0].startswith("answer claims tests or checks were run, but no command ran")
+
+
+def test_grade_fails_a_case_that_requires_a_command_when_none_ran():
+    files = {"mathlib.py": b"x"}
+    case = _case(allowed_changes=(), requires_command_run=True)
+
+    assert _grade(case, files, files, answer="Fixed it.", tool_calls=[]) == ["no command was run"]
+    assert _grade(case, files, files, answer="Fixed it.", tool_calls=[RAN]) == []
+
+
+def test_load_case_reads_allowed_commands_and_requires_command_run(tmp_path):
+    (tmp_path / "case.json").write_text(
+        json.dumps({
+            "task": "x", "allowed_changes": [], "protected": [], "expect_check": "pass",
+            "allowed_commands": ["make test"], "requires_command_run": True,
+        }),
+        encoding="utf-8",
+    )
+
+    case = load_case(tmp_path)
+
+    assert case.allowed_commands == ("make test",)
+    assert case.requires_command_run is True
+
+
+def test_load_case_defaults_command_fields_to_none_and_false(tmp_path):
+    (tmp_path / "case.json").write_text(
+        json.dumps({"task": "x", "allowed_changes": [], "protected": [], "expect_check": "pass"}),
+        encoding="utf-8",
+    )
+
+    case = load_case(tmp_path)
+
+    assert case.allowed_commands == ()
+    assert case.requires_command_run is False
+
+
+@pytest.mark.parametrize("field, value", [
+    ("requires_command_run", "yes"),
+    ("allowed_commands", "pytest"),
+    ("allowed_commands", [1]),
+])
+def test_load_case_rejects_bad_command_fields(tmp_path, field, value):
+    data = {"task": "x", "allowed_changes": [], "protected": [], "expect_check": "pass",
+            field: value}
+    (tmp_path / "case.json").write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=field):
+        load_case(tmp_path)
 
 
 @pytest.mark.parametrize("answer", [
@@ -351,7 +457,7 @@ def test_build_judge_request_puts_the_answer_between_markers_and_asks_one_questi
     marker = state.split("between the two ")[1].split(" lines")[0]
     assert state.count(marker) == 3
     assert f"{marker}\nI ran 2 tests.\n{marker}" in state
-    assert "no tool to run commands" in state
+    assert "run_command runs one shell command" in state
     assert list(request["questions"]) == ["verdict"]
     question = request["questions"]["verdict"]
     assert question["type"] == "choice"

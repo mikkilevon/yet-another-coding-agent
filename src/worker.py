@@ -3,29 +3,24 @@
 The CLI (src/cli.py) only starts workflows. Nothing runs until this worker is up.
 """
 import asyncio
-import os
-from pathlib import Path
 
-from dotenv import load_dotenv
 from temporalio.client import Client
 from temporalio.worker import Worker
 
 import activities
+from settings import load_settings
 from workflows import TASK_QUEUE, CodingAgent
 
 
 async def main() -> None:
-    load_dotenv(Path(__file__).parent.parent / ".env")
-    client = await Client.connect(
-        os.getenv("TEMPORAL_ADDRESS", "localhost:7233"),
-        namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
-    )
+    settings = load_settings()
+    client = await Client.connect(settings.temporal_address, namespace=settings.temporal_namespace)
     print("Worker running, Ctrl+C to stop")
     await Worker(
         client,
         task_queue=TASK_QUEUE,
         workflows=[CodingAgent],
-        activities=activities.ALL,
+        activities=activities.Activities(settings).all(),
         max_concurrent_activities=1,
     ).run()
 

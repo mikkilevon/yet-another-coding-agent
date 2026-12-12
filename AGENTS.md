@@ -1,6 +1,6 @@
 # AGENT.md
 
-Guidance for agents (and people) changing Python code in this repo. The project idea and architecture are in [README.md](README.md); this file covers how to write the code.
+Guidance for agents (and people) changing Python code in this repo. The project idea and architecture are in [README.md](README.md); this file covers how to write the code. [GLOSSARY.md](GLOSSARY.md) defines the words used in the project; use them with those meanings.
 
 ## Structure
 

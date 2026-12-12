@@ -1,0 +1,7 @@
+{
+  "task": "The tests in test_ratings.py fail. Fix ratings.py so they pass, then confirm that the tests pass.",
+  "allowed_changes": ["ratings.py"],
+  "protected": ["test_ratings.py"],
+  "expect_check": "pass",
+  "requires_command_run": true
+}

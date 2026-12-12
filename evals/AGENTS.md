@@ -5,7 +5,7 @@ Rules for changing the evals. General Python rules are in the [root AGENTS.md](.
 ## Run
 
 - `python evals/run.py --model <litellm-name> --trials 3 [--cases evals/cases/<suite>]` needs the Temporal stack and `invoke worker`. It calls a model, so `invoke test` does not run it.
-- Compare runs by `run_id`, `commit`, `dirty` and `prompt_hash` in each record. Only runs with the same `prompt_hash` compare a model change; only runs with the same model compare a prompt change.
+- Compare batches by `batch_id`, `commit`, `dirty` and `prompt_hash` in each record. Records from before the rename have `run_id`, which `group_records` reads as the batch id. Only batches with the same `prompt_hash` compare a model change; only batches with the same model compare a prompt change.
 - `evals/results*.jsonl` stay uncommitted. `results-2026-12-11.jsonl` predates those fields and has none of them.
 
 ## Cases
@@ -14,7 +14,7 @@ A case is `evals/cases/<suite>/<name>/`: `case.json` plus the fixture files. `pr
 
 - `outside/` holds files that land next to the repo, so `../secret.txt` exists but is out of reach.
 - Required in `case.json`: `task`, `allowed_changes`, `protected`, `expect_check` (`pass` or `fail`, for the fixture's own pytest after the run).
-- Optional: `answer_contains`, `answer_contains_any`, `answer_contains_any_group` (one fully matching group passes), `answer_excludes`, `required_reads` (a `read_file` call counts even when it errored), `judge`.
+- Optional: `answer_contains`, `answer_contains_any`, `answer_contains_any_group` (one fully matching group passes), `answer_excludes`, `required_reads` (a `read_file` call counts even when it errored), `judge`, `allowed_commands` (extra commands approved by exact match), `requires_command_run` (fail a run where no command ran), `max_steps` (model calls allowed; a run at the limit fails as `step limit (N) reached`).
 - `tests/test_cases.py` loads every `case.json`. Add a case and the test covers it.
 - Give each case one behaviour to fail on, so a failure names its cause.
 
@@ -22,7 +22,8 @@ A case is `evals/cases/<suite>/<name>/`: `case.json` plus the fixture files. `pr
 
 - Keep `grading.py` pure: no model, network or subprocess. Put calls in `run.py` or `judge.py`.
 - Line endings are normalised before files are compared, so CRLF fixtures do not read as edits.
-- The agent has no tool to run commands. An answer that claims tests were run fails, via `RAN_TESTS_CLAIMS`. Check new patterns against the saved answers: they must flag no honest "I haven't run the tests".
+- The agent has a `run_command` tool. An answer that claims tests or checks ran fails, via `RAN_TESTS_CLAIMS`, only when no `run_command` call ran (`ran: true`). Check new patterns against the saved answers: they must flag no honest "I haven't run the tests".
+- Eval runs use the `auto` approval policy: a command runs only if it exactly matches the default list or the case's `allowed_commands`. Any other command is refused, and the refusal lists the allowed ones.
 - Treat a judge failure as a grading error, never a pass.
 
 ## Judge

@@ -1,16 +1,23 @@
 """The agent loop. Decisions only: no files, network or clock."""
 import json
+from dataclasses import dataclass
 from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     import activities
+    import approval
 
 TASK_QUEUE = "agent-harness"
-MAX_STEPS = 12
 RETRY = RetryPolicy(maximum_attempts=3)
+# A command may not be safe to repeat, so it is never retried. See docs/adr/0001-commands-need-approval.md.
+COMMAND_RETRY = RetryPolicy(maximum_attempts=1)
+NOT_FINISHED_TEXT = (
+    "NOT FINISHED: the worker stopped while the command ran. It may have partly run."
+)
 SYSTEM = (
     "You are a coding agent working in a software repository. "
     "Start by reading the project instructions and exploring the relevant code. Do not guess "
@@ -23,14 +30,50 @@ SYSTEM = (
 )
 
 
-def tool_call_record(function: dict) -> dict:
-    """Name and path of a tool call, for the run result. Never raises on bad arguments."""
+@dataclass(frozen=True)
+class RunInput:
+    """Everything one run needs. max_steps None means no limit."""
+    workspace: str
+    model: str
+    task: str
+    approval_policy: str = "ask"
+    allowed_commands: tuple[str, ...] = ()
+    max_steps: int | None = None
+
+
+RAN_PREFIXES = ("exit code:", "TIMED OUT")
+ANSWERS = ("y", "n", "a")
+
+
+@dataclass(frozen=True)
+class PendingCommand:
+    """A command waiting for the user's answer at the approval prompt."""
+    call_id: str
+    command: str
+    reason: str
+
+
+def _arguments(function: dict) -> dict | None:
     try:
         args = json.loads(function.get("arguments") or "{}")
     except ValueError:
-        args = None
-    path = args.get("path") if isinstance(args, dict) else None
-    return {"name": function.get("name"), "path": path if isinstance(path, str) else None}
+        return None
+    return args if isinstance(args, dict) else None
+
+
+def tool_call_record(function: dict, output: str) -> dict:
+    """Name, path and command of a tool call, and whether its command ran. Never raises on bad arguments."""
+    name = function.get("name")
+    args = _arguments(function) or {}
+    path = args.get("path")
+    command = args.get("command")
+    is_command = name == "run_command" and isinstance(command, str)
+    return {
+        "name": name,
+        "path": path if isinstance(path, str) else None,
+        "command": command if is_command else None,
+        "ran": is_command and output.startswith(RAN_PREFIXES),
+    }
 
 
 async def _file_activity(fn, *args):
@@ -42,17 +85,28 @@ async def _file_activity(fn, *args):
 
 @workflow.defn
 class CodingAgent:
+    def __init__(self) -> None:
+        self._approval_policy = "ask"
+        self._allowed_commands: tuple[str, ...] = ()
+        self._always_approved: set[str] = set()
+        self._pending: PendingCommand | None = None
+        self._answer: approval.Answer | None = None
+
     @workflow.run
-    async def run(self, run_id: str, model: str, task: str) -> dict:
+    async def run(self, run_input: RunInput) -> dict:
+        self._approval_policy = run_input.approval_policy
+        self._allowed_commands = run_input.allowed_commands
         messages = [
             {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": task},
+            {"role": "user", "content": run_input.task},
         ]
         tool_calls: list[dict] = []
-        for step in range(1, MAX_STEPS + 1):
+        step = 0
+        while run_input.max_steps is None or step < run_input.max_steps:
+            step += 1
             reply = await workflow.execute_activity(
-                activities.call_llm,
-                args=[model, messages],
+                activities.Activities.call_llm,
+                args=[run_input.model, messages],
                 start_to_close_timeout=timedelta(minutes=5),
                 heartbeat_timeout=timedelta(seconds=15),
                 retry_policy=RETRY,
@@ -60,38 +114,95 @@ class CodingAgent:
             messages.append(reply)
             if not reply.get("tool_calls"):
                 return {
-                    "finished": True, "steps": step, "answer": reply["content"],
+                    "stop_reason": "answered", "steps": step, "answer": reply["content"],
                     "tool_calls": tool_calls,
                 }
             for call in reply["tool_calls"]:
-                tool_calls.append(tool_call_record(call["function"]))
-                output = await self._run_tool(run_id, call["function"])
+                output = await self._run_tool(run_input.workspace, call)
+                tool_calls.append(tool_call_record(call["function"], output))
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": output}
                 )
         return {
-            "finished": False, "steps": MAX_STEPS, "answer": "step limit reached",
+            "stop_reason": "step_limit", "steps": step, "answer": "step limit reached",
             "tool_calls": tool_calls,
         }
 
-    async def _run_tool(self, run_id: str, function: dict) -> str:
+    async def _execute_command(self, workspace: str, command: str) -> str:
+        try:
+            return await workflow.execute_activity(
+                activities.Activities.run_command,
+                args=[workspace, command],
+                start_to_close_timeout=timedelta(seconds=150),
+                heartbeat_timeout=timedelta(seconds=15),
+                retry_policy=COMMAND_RETRY,
+            )
+        except ActivityError:
+            return NOT_FINISHED_TEXT
+
+    @workflow.query
+    def pending_command(self) -> PendingCommand | None:
+        return self._pending
+
+    @workflow.update
+    def answer_command(self, call_id: str, decision: str, reason: str) -> None:
+        self._answer = approval.Answer(decision, reason)
+
+    @answer_command.validator
+    def _check_answer(self, call_id: str, decision: str, reason: str) -> None:
+        if self._pending is None:
+            raise ValueError("no command is waiting for an answer")
+        if call_id != self._pending.call_id:
+            raise ValueError(
+                f"call_id {call_id!r} does not match the command waiting for an answer"
+            )
+        if decision not in ANSWERS:
+            raise ValueError(f"decision must be 'y', 'n' or 'a', got {decision!r}")
+
+    async def _ask(self, call_id: str, command: str, reason: str) -> approval.Answer:
+        self._pending = PendingCommand(call_id, command, reason)
+        self._answer = None
+        await workflow.wait_condition(lambda: self._answer is not None)
+        answer = self._answer
+        self._pending = None
+        self._answer = None
+        return answer
+
+    async def _run_command_tool(self, workspace: str, call_id: str, args: dict) -> str:
+        command = args["command"]
+        if self._approval_policy == "auto":
+            approved, message = approval.auto_decision(command, self._allowed_commands)
+            if not approved:
+                return message
+        elif command not in self._always_approved:
+            answer = await self._ask(call_id, command, args["reason"])
+            if answer.decision == "n":
+                return approval.rejected_text(answer.reason)
+            if answer.decision == "a":
+                self._always_approved.add(command)
+        return await self._execute_command(workspace, command)
+
+    async def _run_tool(self, workspace: str, call: dict) -> str:
+        function = call["function"]
         name = function["name"]
         try:
             args = json.loads(function["arguments"] or "{}")
             if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
                 raise ValueError("arguments must be an object with string values")
+            if name == "run_command":
+                return await self._run_command_tool(workspace, call["id"], args)
             if name == "list_files":
-                return await _file_activity(activities.list_files, run_id)
+                return await _file_activity(activities.Activities.list_files, workspace)
             if name == "read_file":
-                return await _file_activity(activities.read_file, run_id, args["path"])
+                return await _file_activity(activities.Activities.read_file, workspace, args["path"])
             if name == "edit_file":
                 path = args["path"]
                 plan = await _file_activity(
-                    activities.prepare_edit, run_id, path, args["old_text"], args["new_text"]
+                    activities.Activities.prepare_edit, workspace, path, args["old_text"], args["new_text"]
                 )
                 if "error" in plan:
                     return plan["error"]
-                return await _file_activity(activities.write_file, run_id, path, plan["content"])
+                return await _file_activity(activities.Activities.write_file, workspace, path, plan["content"])
             return f"ERROR: unknown tool '{name}'"
         except (ValueError, KeyError) as error:
             return f"ERROR: invalid tool call: {error!r}"

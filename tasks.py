@@ -4,6 +4,7 @@
     invoke test                           # run the unit tests
     invoke worker                         # leave running in its own terminal
     invoke agent --task "Fix the failing test" --dir some-project
+    agent "Fix the failing test"          # from inside a project, after installing the CLI
 """
 import subprocess
 import sys
@@ -25,7 +26,7 @@ def test(c):
 
 @task
 def worker(c):
-    """Start the Temporal worker. Keep it running while you use the agent."""
+    """Start the Temporal worker for the evals. `agent` does not need it."""
     subprocess.run([sys.executable, str(SRC / "worker.py")], check=False)
 
 
@@ -49,10 +50,10 @@ def evals(c, model="local-qwen3.5", trials=3):
     "model": "LiteLLM model alias",
 })
 def agent(c, task, dir=".", model="local-qwen3.5"):
-    """Run the agent on a task. The worker must be running."""
+    """Run the agent on a task in dir. Starts its own worker; no separate worker is needed."""
     result = subprocess.run(
-        [sys.executable, str(SRC / "cli.py"), task, "--dir", dir, "--model", model],
-        check=False,
+        [sys.executable, str(SRC / "cli.py"), task, "--model", model],
+        check=False, cwd=Path(dir).resolve(),
     )
     if result.returncode:
         raise SystemExit(result.returncode)
