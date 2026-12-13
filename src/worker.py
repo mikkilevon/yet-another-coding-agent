@@ -1,6 +1,6 @@
-"""Runs the agent's workflows and activities. Start it once and leave it running.
+"""Runs the eval workflows and activities on the `evals` queue. Start it once and leave it running.
 
-The CLI (src/cli.py) only starts workflows. Nothing runs until this worker is up.
+`agent` (src/cli.py) starts its own worker per run, so it does not need this one.
 """
 import asyncio
 
