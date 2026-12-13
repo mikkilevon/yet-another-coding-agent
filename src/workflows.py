@@ -11,7 +11,7 @@ with workflow.unsafe.imports_passed_through():
     import activities
     import approval
 
-TASK_QUEUE = "agent-harness"
+TASK_QUEUE = "evals"
 RETRY = RetryPolicy(maximum_attempts=3)
 # A command may not be safe to repeat, so it is never retried. See docs/adr/0001-commands-need-approval.md.
 COMMAND_RETRY = RetryPolicy(maximum_attempts=1)
