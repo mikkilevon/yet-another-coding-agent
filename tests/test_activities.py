@@ -33,7 +33,7 @@ def acts():
 def test_list_files_lists_run_folder(run_folder, acts):
     (run_folder / "a.py").write_text("", encoding="utf-8")
 
-    assert asyncio.run(acts.list_files(str(run_folder))) == "a.py"
+    assert asyncio.run(acts.list_files(str(run_folder), "")) == "a.py"
 
 
 def test_read_file_returns_content(run_folder, acts):

@@ -1,9 +1,11 @@
 import asyncio
+import json
+import subprocess
 
 import pytest
 from temporalio.exceptions import ActivityError
 
-from harness import activities, workflows
+from harness import activities, tools, workflows
 from harness.settings import Settings
 from harness.workflows import RunInput
 
@@ -390,3 +392,206 @@ def test_validator_rejects_a_stale_call_id_and_an_unknown_decision(agent, monkey
 
     assert answer.decision == "y"
     assert checks == ["c1"]
+
+
+def _git(folder, *args):
+    subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
+
+
+def _write(folder, *names):
+    for name in names:
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("x", encoding="utf-8")
+
+
+def _list(agent, **arguments):
+    """What the model reads after a list_files call with these arguments."""
+    coding_agent, folder = agent
+    call = _call("list_files", json.dumps(arguments))
+    return asyncio.run(coding_agent._run_tool(str(folder), call))
+
+
+def test_list_files_shows_one_level_with_folders_first(agent):
+    _write(agent[1], "a.py", "src/b.py", "src/deep/c.py")
+
+    assert _list(agent) == "src/\na.py"
+
+
+def test_list_files_shows_the_named_folder_as_paths_from_the_workspace(agent):
+    _write(agent[1], "a.py", "src/b.py", "src/deep/c.py")
+
+    assert _list(agent, path="src") == "src/deep/\nsrc/b.py"
+
+
+def test_list_files_reads_an_empty_path_as_the_workspace(agent):
+    _write(agent[1], "a.py")
+
+    assert _list(agent, path="") == "a.py"
+
+
+def test_list_files_reads_a_null_path_as_the_workspace(agent):
+    _write(agent[1], "a.py")
+
+    assert _list(agent, path=None) == "a.py"
+
+
+def test_list_files_reports_an_empty_folder(agent):
+    (agent[1] / "empty").mkdir()
+
+    assert _list(agent, path="empty") == "(empty folder)"
+
+
+def test_list_files_refuses_a_path_outside_the_workspace(agent):
+    assert _list(agent, path="../") == "ERROR: '../' is outside the workspace"
+
+
+def test_list_files_points_to_read_file_when_the_path_is_a_file(agent):
+    _write(agent[1], "a.py")
+
+    assert _list(agent, path="a.py") == "ERROR: 'a.py' is a file. Use read_file to read it"
+
+
+def test_list_files_hints_at_listing_when_the_folder_is_missing(agent):
+    output = _list(agent, path="nope")
+
+    assert output == "ERROR: no folder 'nope'. Call list_files to see what exists"
+
+
+def test_list_files_hides_the_git_folder_without_a_repo(agent):
+    _write(agent[1], ".git/config", ".venv/lib.py", "a.py")
+
+    assert _list(agent) == ".venv/\na.py"
+
+
+@pytest.mark.parametrize("is_repo", [True, False])
+def test_list_files_keeps_a_huge_folder_under_the_limit(agent, is_repo):
+    _write(agent[1], "sub/a.py", *(f"image-{number:05}.txt" for number in range(1000)))
+    if is_repo:
+        _git(agent[1], "init", "-q")
+
+    lines = _list(agent).split("\n")
+
+    assert len("\n".join(lines)) <= tools.MAX_CHARS
+    assert lines[:2] == ["sub/", "image-00000.txt"]
+    assert lines[-1] == f"[{1001 - len(lines[:-1])} more entries not shown]"
+
+
+@pytest.fixture
+def repo_agent(agent):
+    """An agent whose workspace is a git repo that ignores `lib/` and `*.log`."""
+    folder = agent[1]
+    _git(folder, "init", "-q")
+    (folder / ".gitignore").write_text("lib/\n*.log\n", encoding="utf-8")
+    return agent
+
+
+def test_list_files_hides_what_git_ignores(repo_agent):
+    _write(repo_agent[1], "a.py", "debug.log", "lib/dep.py", "src/b.py")
+
+    assert _list(repo_agent) == "src/\n.gitignore\na.py"
+
+
+def test_list_files_shows_tracked_and_untracked_files_but_not_deleted_ones(repo_agent):
+    _write(repo_agent[1], "gone.py", "kept.py", "old/gone.py")
+    _git(repo_agent[1], "add", "-A")
+    _write(repo_agent[1], "new.py")
+    (repo_agent[1] / "gone.py").unlink()
+    (repo_agent[1] / "old" / "gone.py").unlink()
+
+    assert _list(repo_agent) == ".gitignore\nkept.py\nnew.py"
+
+
+def test_list_files_shows_an_ignored_folder_asked_for_by_name(repo_agent):
+    _write(repo_agent[1], "lib/dep.py", "lib/sub/x.py")
+
+    assert _list(repo_agent, path="lib") == "lib/sub/\nlib/dep.py"
+
+
+def test_list_files_keeps_unusual_names_as_they_are(repo_agent):
+    _write(repo_agent[1], "två ord.py")
+
+    assert _list(repo_agent) == ".gitignore\ntvå ord.py"
+
+
+def test_list_files_works_in_a_subfolder_of_a_repo(repo_agent):
+    coding_agent, folder = repo_agent
+    _write(folder, "outer.py", "app/a.py", "app/debug.log", "app/pkg/b.py")
+
+    assert _list((coding_agent, folder / "app")) == "pkg/\na.py"
+
+
+def test_list_files_reads_the_disk_when_git_is_not_installed(repo_agent, monkeypatch):
+    _write(repo_agent[1], "a.py", "debug.log")
+    monkeypatch.setenv("PATH", "")
+
+    assert _list(repo_agent) == ".gitignore\na.py\ndebug.log"
+
+
+def test_list_files_does_not_run_a_program_named_in_the_project_git_config(repo_agent):
+    folder = repo_agent[1]
+    _write(folder, "a.py")
+    _git(folder, "add", "-A")
+    _git(folder, "config", "core.fsmonitor", "echo ran > hook-ran.txt; false")
+
+    _list(repo_agent)
+
+    assert not (folder / "hook-ran.txt").exists()
+
+
+def _read(agent, path):
+    coding_agent, folder = agent
+    call = _call("read_file", json.dumps({"path": path}))
+    return asyncio.run(coding_agent._run_tool(str(folder), call))
+
+
+@pytest.mark.parametrize("wrong_path", ["cart.py", "scr/shop/cart.py", "src/shop/crat.py"])
+def test_a_mistyped_file_path_gets_close_matches(repo_agent, wrong_path):
+    _write(repo_agent[1], "src/shop/cart.py", "README.md")
+
+    assert _read(repo_agent, wrong_path) == (
+        f"ERROR: no file '{wrong_path}'. Close matches:\nsrc/shop/cart.py"
+    )
+
+
+def test_edit_file_gets_close_matches_too(repo_agent):
+    coding_agent, folder = repo_agent
+    _write(folder, "src/cart.py")
+    arguments = json.dumps({"path": "cart.py", "old_text": "x", "new_text": "y"})
+
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit_file", arguments)))
+
+    assert output == "ERROR: no file 'cart.py'. Close matches:\nsrc/cart.py"
+
+
+def test_a_mistyped_folder_path_gets_close_matching_folders(repo_agent):
+    _write(repo_agent[1], "src/shop/cart.py", "shop.py")
+
+    output = _list(repo_agent, path="shop")
+
+    assert output == "ERROR: no folder 'shop'. Close matches:\nsrc/shop/"
+
+
+def test_close_matches_are_few_and_the_nearest_path_comes_first(repo_agent):
+    _write(repo_agent[1], *(f"pkg{number}/__init__.py" for number in range(20)))
+
+    lines = _read(repo_agent, "pkg7x/__init__.py").split("\n")
+
+    assert lines[1] == "pkg7/__init__.py"
+    assert len(lines) == 1 + tools.MAX_MATCHES
+
+
+def test_close_matches_leave_out_deleted_files(repo_agent):
+    _write(repo_agent[1], "src/cart.py")
+    _git(repo_agent[1], "add", "-A")
+    (repo_agent[1] / "src" / "cart.py").unlink()
+
+    assert _read(repo_agent, "cart.py") == (
+        "ERROR: no file 'cart.py'. Call list_files to see what exists"
+    )
+
+
+def test_a_mistyped_path_without_a_repo_gets_only_the_hint(agent):
+    _write(agent[1], "src/cart.py")
+
+    assert _read(agent, "cart.py") == "ERROR: no file 'cart.py'. Call list_files to see what exists"

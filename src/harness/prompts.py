@@ -20,7 +20,9 @@ SYSTEM = (
 )
 
 
-def _function(name: str, description: str, *params: str) -> dict[str, Any]:
+def _function(
+    name: str, description: str, *params: str, optional: tuple[str, ...] = ()
+) -> dict[str, Any]:
     return {
         "type": "function",
         "function": {
@@ -28,7 +30,7 @@ def _function(name: str, description: str, *params: str) -> dict[str, Any]:
             "description": description,
             "parameters": {
                 "type": "object",
-                "properties": {p: {"type": "string"} for p in params},
+                "properties": {p: {"type": "string"} for p in (*params, *optional)},
                 "required": list(params),
             },
         },
@@ -46,7 +48,12 @@ def run_command_tool(platform: str) -> dict[str, Any]:
 
 
 TOOLS = [
-    _function("list_files", "List all files in the project."),
+    _function(
+        "list_files",
+        "List one folder of the project, not its subfolders. Path is relative to the project root, "
+        "which is also the default. Folders end in /. Files ignored by git are hidden.",
+        optional=("path",),
+    ),
     _function("read_file", "Read a file. Path is relative to the project root.", "path"),
     _function(
         "edit_file",

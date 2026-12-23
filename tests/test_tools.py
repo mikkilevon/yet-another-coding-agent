@@ -1,5 +1,3 @@
-import re
-
 import pytest
 
 from harness import tools
@@ -23,33 +21,18 @@ def test_safe_path_rejects_absolute_path_outside_root(tmp_path, tmp_path_factory
         tools.safe_path(tmp_path, str(outside))
 
 
-def test_list_files_returns_sorted_relative_posix_paths(tmp_path):
-    (tmp_path / "b.py").write_text("", encoding="utf-8")
-    (tmp_path / "pkg").mkdir()
-    (tmp_path / "pkg" / "a.py").write_text("", encoding="utf-8")
+@pytest.mark.parametrize("extra", [0, 1])
+def test_format_listing_cuts_only_when_the_limit_is_passed(extra):
+    entries = ["a" * 50, "b" * (49 + extra)]
 
-    assert tools.list_files(tmp_path) == "b.py\npkg/a.py"
+    listing = tools.format_listing(entries, limit=100)
 
-
-def test_list_files_skips_pycache(tmp_path):
-    (tmp_path / "__pycache__").mkdir()
-    (tmp_path / "__pycache__" / "m.pyc").write_bytes(b"")
-    (tmp_path / "m.py").write_text("", encoding="utf-8")
-
-    assert tools.list_files(tmp_path) == "m.py"
+    expected = [entries[0], "[1 more entries not shown]"] if extra else entries
+    assert listing == "\n".join(expected)
 
 
-def test_list_files_reports_empty_folder(tmp_path):
-    assert tools.list_files(tmp_path) == "(no files)"
-
-
-def test_existing_file_lists_available_files_when_missing(tmp_path):
-    (tmp_path / "real.txt").write_text("x", encoding="utf-8")
-
-    with pytest.raises(
-        ValueError, match=re.escape("no file 'missing.txt'. Available files:\nreal.txt")
-    ):
-        tools.existing_file(tmp_path, "missing.txt")
+def test_close_matches_ignores_unrelated_names():
+    assert tools.close_matches("src/cart.py", ["src/invoice.py", "README.md"]) == []
 
 
 def test_read_file_returns_content(tmp_path):
