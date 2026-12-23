@@ -1,4 +1,6 @@
+import stat
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -61,3 +63,24 @@ def test_prepare_workdir_puts_outside_folder_next_to_the_repo_not_in_it(tmp_path
     assert not (workdir / "outside").exists()
     assert not (workdir / "secret.txt").exists()
     assert (workdir / "a.py").is_file()
+
+
+def test_remove_tree_keeps_folders_enterable(tmp_path, monkeypatch):
+    """Linux cannot enter a folder without the execute bit. Windows ignores the bit."""
+    folder = tmp_path / "repo" / "inner"
+    folder.mkdir(parents=True)
+    (folder / "a.py").write_text("x = 1\n", encoding="utf-8")
+    folder_modes = []
+    real_chmod = Path.chmod
+
+    def record_chmod(path, mode, **kwargs):
+        if path.is_dir():
+            folder_modes.append(mode)
+        real_chmod(path, mode, **kwargs)
+
+    monkeypatch.setattr(Path, "chmod", record_chmod)
+
+    remove_tree(tmp_path / "repo")
+
+    assert all(mode & stat.S_IXUSR for mode in folder_modes)
+    assert not (tmp_path / "repo").exists()

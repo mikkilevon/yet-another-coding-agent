@@ -46,7 +46,7 @@ def remove_tree(path: Path) -> None:
     """Delete a folder. Git marks its object files read-only, which Windows will not delete."""
     for item in path.rglob("*"):
         if not item.is_symlink():
-            item.chmod(stat.S_IWRITE | stat.S_IREAD)
+            item.chmod(item.stat().st_mode | stat.S_IWRITE)
     shutil.rmtree(path)
 
 
