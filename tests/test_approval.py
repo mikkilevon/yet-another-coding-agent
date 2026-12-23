@@ -22,7 +22,7 @@ def test_auto_decision_says_when_no_command_is_allowed():
 
 
 @pytest.mark.parametrize(
-    "text, expected",
+    ("text", "expected"),
     [
         ("y", Answer("y", "")),
         ("Y", Answer("y", "")),

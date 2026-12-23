@@ -1,21 +1,23 @@
 """The agent loop. Decisions only: no files, network or clock."""
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any, cast
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from harness import activities
-    from harness import approval
+    from harness import activities, approval
     from harness.prompts import SYSTEM
 
 TASK_QUEUE = "evals"
 RETRY = RetryPolicy(maximum_attempts=3)
-# A command may not be safe to repeat, so it is never retried. See docs/adr/0001-commands-need-approval.md.
+# A command may not be safe to repeat, so it is never retried.
+# See docs/adr/0001-commands-need-approval.md.
 COMMAND_RETRY = RetryPolicy(maximum_attempts=1)
 NOT_FINISHED_TEXT = (
     "NOT FINISHED: the worker stopped while the command ran. It may have partly run."
@@ -47,7 +49,7 @@ class PendingCommand:
     reason: str
 
 
-def _arguments(function: dict) -> dict | None:
+def _arguments(function: dict[str, Any]) -> dict[str, Any] | None:
     try:
         args = json.loads(function.get("arguments") or "{}")
     except ValueError:
@@ -55,8 +57,8 @@ def _arguments(function: dict) -> dict | None:
     return args if isinstance(args, dict) else None
 
 
-def tool_call_record(function: dict, output: str) -> dict:
-    """Name, path and command of a tool call, and whether its command ran. Never raises on bad arguments."""
+def tool_call_record(function: dict[str, Any], output: str) -> dict[str, Any]:
+    """Name, path and command of a call, and whether the command ran. Accepts bad arguments."""
     name = function.get("name")
     args = _arguments(function) or {}
     path = args.get("path")
@@ -70,7 +72,7 @@ def tool_call_record(function: dict, output: str) -> dict:
     }
 
 
-async def _file_activity(fn, *args):
+async def _file_activity[T](fn: Callable[..., Awaitable[T]], *args: Any) -> T:  # noqa: ANN401 - forwarded to Temporal unchanged
     return await workflow.execute_activity(
         fn,
         args=list(args),
@@ -89,14 +91,14 @@ class CodingAgent:
         self._answer: approval.Answer | None = None
 
     @workflow.run
-    async def run(self, run_input: RunInput) -> dict:
+    async def run(self, run_input: RunInput) -> dict[str, Any]:
         self._approval_policy = run_input.approval_policy
         self._allowed_commands = run_input.allowed_commands
         messages = [
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": run_input.task},
         ]
-        tool_calls: list[dict] = []
+        tool_calls: list[dict[str, Any]] = []
         step = 0
         while run_input.max_steps is None or step < run_input.max_steps:
             step += 1
@@ -161,12 +163,12 @@ class CodingAgent:
         self._pending = PendingCommand(call_id, command, reason)
         self._answer = None
         await workflow.wait_condition(lambda: self._answer is not None)
-        answer = self._answer
+        answer = cast(approval.Answer, self._answer)
         self._pending = None
         self._answer = None
         return answer
 
-    async def _run_command_tool(self, workspace: str, call_id: str, args: dict) -> str:
+    async def _run_command_tool(self, workspace: str, call_id: str, args: dict[str, Any]) -> str:
         command = args["command"]
         if self._approval_policy == "auto":
             approved, message = approval.auto_decision(command, self._allowed_commands)
@@ -180,7 +182,7 @@ class CodingAgent:
                 self._always_approved.add(command)
         return await self._execute_command(workspace, command)
 
-    async def _run_tool(self, workspace: str, call: dict) -> str:
+    async def _run_tool(self, workspace: str, call: dict[str, Any]) -> str:
         function = call["function"]
         name = function["name"]
         try:

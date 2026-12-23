@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from evals.records import NO_BATCH_ID, group_records, new_batch_id, pass_counts, prompt_hash
 
@@ -6,7 +6,7 @@ TOOLS = [{"type": "function", "function": {"name": "read_file"}}]
 
 
 def test_new_batch_id_starts_with_the_time_and_differs_between_calls():
-    moment = datetime(2026, 12, 11, 9, 30, 5, tzinfo=timezone.utc)
+    moment = datetime(2026, 12, 11, 9, 30, 5, tzinfo=UTC)
 
     first, second = new_batch_id(moment), new_batch_id(moment)
 

@@ -13,6 +13,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 from temporalio.client import (
     Client,
@@ -27,12 +28,14 @@ from temporalio.worker import Worker
 
 from harness import activities
 from harness.approval import Answer, parse_answer
+from harness.logs import show_harness_logs
 from harness.settings import load_settings
 from harness.workflows import CodingAgent, PendingCommand, RunInput
 
 POLL_SECONDS = 0.5
 ANSWER_PROMPT = "Run it? y = once, n = reject (n <reason> to say why), a = always for this run: "
 ReadLine = Callable[[str], Awaitable[str]]
+RunHandle = WorkflowHandle[CodingAgent, dict[str, Any]]
 
 
 class RunCancelled(Exception):
@@ -73,7 +76,7 @@ async def read_line(prompt: str) -> str:
     loop = asyncio.get_running_loop()
     future: asyncio.Future[str] = loop.create_future()
 
-    def resolve(result: str | None, error: BaseException | None) -> None:
+    def resolve(result: str, error: BaseException | None) -> None:
         if future.done():
             return
         if error is not None:
@@ -84,11 +87,9 @@ async def read_line(prompt: str) -> str:
     def read() -> None:
         try:
             line = input(prompt)
-        except (
-            EOFError,
-            KeyboardInterrupt,
-        ):  # raised as EOFError: a KeyboardInterrupt cannot end a task
-            loop.call_soon_threadsafe(resolve, None, EOFError())
+        except EOFError, KeyboardInterrupt:
+            # Raised as EOFError: a KeyboardInterrupt cannot end a task.
+            loop.call_soon_threadsafe(resolve, "", EOFError())
         else:
             loop.call_soon_threadsafe(resolve, line, None)
 
@@ -114,7 +115,7 @@ def ask_yes_no(prompt: str) -> bool:
 
 
 async def _answer(
-    handle: WorkflowHandle, pending: PendingCommand, read: ReadLine, workspace: Path
+    handle: RunHandle, pending: PendingCommand, read: ReadLine, workspace: Path
 ) -> None:
     try:
         answer = await ask_user(read, pending, workspace)
@@ -128,7 +129,7 @@ async def _answer(
     )
 
 
-async def follow(handle: WorkflowHandle, read: ReadLine, workspace: Path) -> dict:
+async def follow(handle: RunHandle, read: ReadLine, workspace: Path) -> dict[str, Any]:
     """Wait for the run to finish, answering each pending command once."""
     result = asyncio.ensure_future(handle.result())
     answered: str | None = None
@@ -142,7 +143,7 @@ async def follow(handle: WorkflowHandle, read: ReadLine, workspace: Path) -> dic
             answered = pending.call_id
 
 
-async def find_running(client: Client, workflow_id: str) -> WorkflowHandle | None:
+async def find_running(client: Client, workflow_id: str) -> RunHandle | None:
     handle = client.get_workflow_handle(workflow_id)
     try:
         description = await handle.describe()
@@ -155,7 +156,7 @@ async def find_running(client: Client, workflow_id: str) -> WorkflowHandle | Non
 
 async def start_run(
     client: Client, workspace: Path, workflow_id: str, model: str, task: str
-) -> WorkflowHandle:
+) -> RunHandle:
     try:
         return await client.start_workflow(
             CodingAgent.run,
@@ -205,6 +206,7 @@ async def run_cli() -> None:
 
 
 def main() -> None:
+    show_harness_logs()
     asyncio.run(run_cli())
 
 

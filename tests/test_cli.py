@@ -1,12 +1,11 @@
 import asyncio
 import subprocess
-from pathlib import Path
 
 import pytest
 
 from harness import cli
 from harness.approval import Answer
-from harness.workflows import CodingAgent, PendingCommand
+from harness.workflows import PendingCommand
 
 
 def _init_repo(path):

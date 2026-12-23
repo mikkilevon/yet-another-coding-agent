@@ -4,6 +4,7 @@ Evals compare batches by a hash of both, so any change here starts a new series.
 """
 
 import sys
+from typing import Any
 
 from harness import tools
 
@@ -19,7 +20,7 @@ SYSTEM = (
 )
 
 
-def _function(name: str, description: str, *params: str) -> dict:
+def _function(name: str, description: str, *params: str) -> dict[str, Any]:
     return {
         "type": "function",
         "function": {
@@ -34,7 +35,7 @@ def _function(name: str, description: str, *params: str) -> dict:
     }
 
 
-def run_command_tool(platform: str) -> dict:
+def run_command_tool(platform: str) -> dict[str, Any]:
     """The run_command schema, naming only the shell this platform uses."""
     return _function(
         "run_command",

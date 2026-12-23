@@ -9,6 +9,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from harness import activities
+from harness.logs import show_harness_logs
 from harness.settings import load_settings
 from harness.workflows import TASK_QUEUE, CodingAgent
 
@@ -27,4 +28,5 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    show_harness_logs()
     asyncio.run(main())

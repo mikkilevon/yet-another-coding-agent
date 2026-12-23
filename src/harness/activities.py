@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 import os
 import signal
 import subprocess
@@ -9,6 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 from openai import AsyncOpenAI
 from temporalio import activity
@@ -17,8 +19,13 @@ from harness import tools
 from harness.prompts import TOOLS
 from harness.settings import Settings
 
-
 READ_GRACE_SECONDS = 5
+logger = logging.getLogger(__name__)
+
+
+def _run_id() -> str:
+    """The run this activity belongs to, or "-" when it is called outside Temporal."""
+    return activity.info().workflow_id or "-" if activity.in_activity() else "-"
 
 
 async def _heartbeat() -> None:
@@ -33,7 +40,7 @@ async def _copy(stream: asyncio.StreamReader, sink: bytearray) -> None:
         sink.extend(chunk)
 
 
-def _group_options() -> dict:
+def _group_options() -> dict[str, Any]:
     """Start the shell in its own process group, so a timeout can stop everything it started."""
     if sys.platform == "win32":
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
@@ -50,8 +57,10 @@ def _kill_tree(process: asyncio.subprocess.Process) -> None:
         os.killpg(process.pid, signal.SIGKILL)
 
 
-async def _run_shell(workspace: Path, command: str, timeout: float) -> tuple[int | None, str, bool]:
-    """Run a command line in the workspace. Return the exit code, the output and whether it timed out."""
+async def _run_shell(
+    workspace: Path, command: str, limit_seconds: float
+) -> tuple[int | None, str, bool]:
+    """Run a command line. Return the exit code, the output and whether it timed out."""
     process = await asyncio.create_subprocess_exec(
         *tools.shell_argv(command, sys.platform),
         cwd=workspace,
@@ -61,22 +70,22 @@ async def _run_shell(workspace: Path, command: str, timeout: float) -> tuple[int
         **_group_options(),
     )
     output = bytearray()
-    reader = asyncio.create_task(_copy(process.stdout, output))
+    reader = asyncio.create_task(_copy(cast(asyncio.StreamReader, process.stdout), output))
     timed_out = False
     try:
-        await asyncio.wait_for(process.wait(), timeout)
-    except asyncio.TimeoutError:
+        await asyncio.wait_for(process.wait(), limit_seconds)
+    except TimeoutError:
         timed_out = True
         _kill_tree(process)
         await process.wait()
-    with contextlib.suppress(asyncio.TimeoutError):
+    with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(reader, READ_GRACE_SECONDS)
     exit_code = None if timed_out else process.returncode
     return exit_code, output.decode("utf-8", errors="replace"), timed_out
 
 
 class Activities:
-    """The activities, built from settings. The worker registers the bound methods of one instance."""
+    """The activities. The worker registers the bound methods of one instance."""
 
     def __init__(
         self, settings: Settings, command_timeout: float = tools.COMMAND_TIMEOUT_SECONDS
@@ -85,7 +94,7 @@ class Activities:
         self._command_timeout = command_timeout
 
     @activity.defn
-    async def call_llm(self, model: str, messages: list[dict]) -> dict:
+    async def call_llm(self, model: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
         beat = asyncio.create_task(_heartbeat())
 
         try:
@@ -97,19 +106,21 @@ class Activities:
             ) as client:
                 started = time.monotonic()
                 response = await client.chat.completions.create(
-                    model=model, messages=messages, tools=TOOLS
+                    model=model, messages=cast(Any, messages), tools=cast(Any, TOOLS)
                 )
         finally:
             beat.cancel()
         usage = response.usage
-        print(
-            f"{model}: {time.monotonic() - started:.0f}s, "
-            f"in={usage.prompt_tokens if usage else '?'}, "
-            f"out={usage.completion_tokens if usage else '?'}",
-            flush=True,
+        logger.info(
+            "%s %s: %.0fs, in=%s, out=%s",
+            _run_id(),
+            model,
+            time.monotonic() - started,
+            usage.prompt_tokens if usage else "?",
+            usage.completion_tokens if usage else "?",
         )
         message = response.choices[0].message
-        result = {"role": "assistant", "content": message.content or ""}
+        result: dict[str, Any] = {"role": "assistant", "content": message.content or ""}
         if message.tool_calls:
             result["tool_calls"] = [c.model_dump() for c in message.tool_calls]
         return result
@@ -127,7 +138,9 @@ class Activities:
             return f"ERROR: {error}"
 
     @activity.defn
-    async def prepare_edit(self, workspace: str, path: str, old_text: str, new_text: str) -> dict:
+    async def prepare_edit(
+        self, workspace: str, path: str, old_text: str, new_text: str
+    ) -> dict[str, str]:
         try:
             return {"content": tools.prepare_edit(Path(workspace), path, old_text, new_text)}
         except ValueError as error:
@@ -149,7 +162,7 @@ class Activities:
             beat.cancel()
         return tools.format_command_result(exit_code, output, timed_out)
 
-    def all(self) -> list[Callable]:
+    def all(self) -> list[Callable[..., Any]]:
         return [
             self.call_llm,
             self.list_files,

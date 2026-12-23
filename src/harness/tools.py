@@ -1,6 +1,5 @@
 """File tools as plain functions: no Temporal, no model, easy to test."""
 
-import os
 from pathlib import Path
 
 MAX_CHARS = 4000
@@ -51,7 +50,7 @@ def write_file(root: Path, path: str, content: str) -> None:
     target = safe_path(root, path)
     temp = target.with_name(target.name + ".tmp")
     temp.write_text(content, encoding="utf-8", newline="")
-    os.replace(temp, target)
+    temp.replace(target)
 
 
 COMMAND_TIMEOUT_SECONDS = 120

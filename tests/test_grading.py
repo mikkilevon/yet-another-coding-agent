@@ -188,7 +188,7 @@ def test_load_case_reads_fields_and_turns_lists_into_tuples(tmp_path):
 def test_load_case_names_the_file_and_the_missing_field(tmp_path):
     (tmp_path / "case.json").write_text(json.dumps({"task": "x"}), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="case.json.*allowed_changes"):
+    with pytest.raises(ValueError, match=r"case\.json.*allowed_changes"):
         load_case(tmp_path)
 
 
@@ -459,7 +459,7 @@ def test_load_case_defaults_command_fields_to_none_and_false(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "field, value",
+    ("field", "value"),
     [
         ("requires_command_run", "yes"),
         ("allowed_commands", "pytest"),

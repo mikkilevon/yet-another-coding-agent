@@ -3,8 +3,7 @@ import asyncio
 import pytest
 from temporalio.exceptions import ActivityError
 
-from harness import activities
-from harness import workflows
+from harness import activities, workflows
 from harness.settings import Settings
 from harness.workflows import RunInput
 

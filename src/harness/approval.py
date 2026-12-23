@@ -7,14 +7,14 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Answer:
-    """decision is "y" (run once), "n" (reject) or "a" (run, and approve this exact command for the run)."""
+    """decision is "y" (run once), "n" (reject) or "a" (approve this exact command for the run)."""
 
     decision: str
     reason: str = ""
 
 
 def auto_decision(command: str, allowed: tuple[str, ...]) -> tuple[bool, str]:
-    """Approve only an exact match of an allowed command. Otherwise reject and list the allowed ones."""
+    """Approve only an exact match of an allowed command. A rejection lists the allowed ones."""
     if command in allowed:
         return True, ""
     listing = ", ".join(allowed) if allowed else "(none)"

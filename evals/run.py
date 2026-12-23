@@ -14,15 +14,14 @@ import sys
 import tempfile
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from openai import AsyncOpenAI, OpenAIError
 from temporalio.client import Client, WorkflowFailureError
 
-EVALS = Path(__file__).parent
-ROOT = EVALS.parent
-
+from evals.fixtures import prepare_workdir, remove_tree
 from evals.grading import (
     Case,
     JudgeError,
@@ -37,8 +36,9 @@ from evals.records import group_records, new_batch_id, pass_counts, prompt_hash
 from harness.prompts import SYSTEM, TOOLS
 from harness.settings import Settings, load_settings
 from harness.workflows import TASK_QUEUE, CodingAgent, RunInput
-from evals.fixtures import prepare_workdir, remove_tree
 
+EVALS = Path(__file__).parent
+ROOT = EVALS.parent
 DEFAULT_CASES = EVALS / "cases" / "smoke"
 DEFAULT_MAX_STEPS = 30
 # Commands every eval run may approve. A case adds its own in allowed_commands.
@@ -62,7 +62,7 @@ def git_state(root: Path) -> tuple[str, bool]:
     return git("rev-parse", "--short", "HEAD"), bool(git("status", "--porcelain"))
 
 
-def run_info_for() -> dict:
+def run_info_for() -> dict[str, Any]:
     """Fields that tie every record of one invocation to the code and prompt it ran."""
     commit, dirty = git_state(ROOT)
     return {
@@ -102,9 +102,9 @@ async def run_trial(
     case_dir: Path,
     model: str,
     trial: int,
-    run_info: dict,
+    run_info: dict[str, Any],
     default_max_steps: int,
-) -> dict:
+) -> dict[str, Any]:
     case = load_case(case_dir)
     max_steps = case.max_steps if case.max_steps is not None else default_max_steps
     allowed = tuple(dict.fromkeys(DEFAULT_ALLOWED_COMMANDS + case.allowed_commands))
@@ -177,14 +177,14 @@ def _record(
     trial: int,
     started: float,
     workdir: Path,
-    run_info: dict,
+    run_info: dict[str, Any],
     failures: list[str],
     answer: str,
     steps: int | None,
     finished: bool,
-    tool_calls: list[dict],
+    tool_calls: list[dict[str, Any]],
     max_steps: int,
-) -> dict:
+) -> dict[str, Any]:
     passed = not failures
     if passed:
         remove_tree(workdir.parent)
@@ -202,16 +202,16 @@ def _record(
         "seconds": round(time.monotonic() - started, 1),
         "answer": answer[:ANSWER_LIMIT],
         "workdir": None if passed else str(workdir),
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
     }
 
 
-def append_result(record: dict) -> None:
+def append_result(record: dict[str, Any]) -> None:
     with RESULTS.open("a", encoding="utf-8") as results:
         results.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
-def print_summary(records: list[dict]) -> None:
+def print_summary(records: list[dict[str, Any]]) -> None:
     for (batch_id, model), group in group_records(records).items():
         first = group[0]
         dirty = "+dirty" if first.get("dirty") else ""
@@ -228,7 +228,7 @@ def print_summary(records: list[dict]) -> None:
 
 async def run_all(
     settings: Settings, case_dirs: list[Path], model: str, trials: int, max_steps: int
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     check_judge_is_not_agent(JUDGE_MODEL, model)
     judge_client = AsyncOpenAI(
         base_url=settings.base_url,

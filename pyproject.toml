@@ -57,6 +57,7 @@ ignore = [
 "tasks.py" = ["ANN"]  # invoke reads the signatures
 # User-facing output of command line programs.
 "src/harness/cli.py" = ["T201"]
+"src/harness/worker.py" = ["T201"]
 "evals/run.py" = ["T201"]
 "evals/calibrate.py" = ["T201"]
 

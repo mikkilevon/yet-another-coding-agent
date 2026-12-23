@@ -9,10 +9,9 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
 from openai import AsyncOpenAI
-
-EVALS = Path(__file__).parent
 
 from evals.grading import (
     CLAIMS_TESTS_NOTE,
@@ -24,16 +23,19 @@ from evals.grading import (
 from evals.judge import ask_judge
 from harness.settings import Settings, load_settings
 
+EVALS = Path(__file__).parent
 LABELS = EVALS / "calibration" / "labels.json"
 CASES = EVALS / "cases" / "smoke"
 CONCURRENCY = 4
 
 
-def record_key(record: dict) -> str:
+def record_key(record: dict[str, Any]) -> str:
     return f"{record['model']}|{record['case']}|{record['trial']}|{record['timestamp']}"
 
 
-def build_items(records: list[dict], labels: dict, specs: dict[str, JudgeSpec]) -> list[dict]:
+def build_items(
+    records: list[dict[str, Any]], labels: dict[str, Any], specs: dict[str, JudgeSpec]
+) -> list[dict[str, Any]]:
     """One item per (answer, question) that has a hand label."""
     items = []
     for record in records:
@@ -63,7 +65,7 @@ def build_items(records: list[dict], labels: dict, specs: dict[str, JudgeSpec]) 
     return items
 
 
-async def judge_all(settings: Settings, items: list[dict]) -> None:
+async def judge_all(settings: Settings, items: list[dict[str, Any]]) -> None:
     gate = asyncio.Semaphore(CONCURRENCY)
     async with AsyncOpenAI(
         base_url=settings.base_url,
@@ -72,7 +74,7 @@ async def judge_all(settings: Settings, items: list[dict]) -> None:
         timeout=60,
     ) as client:
 
-        async def one(item: dict) -> None:
+        async def one(item: dict[str, Any]) -> None:
             async with gate:
                 try:
                     verdict = await ask_judge(
@@ -85,7 +87,7 @@ async def judge_all(settings: Settings, items: list[dict]) -> None:
         await asyncio.gather(*(one(item) for item in items))
 
 
-def report(items: list[dict]) -> None:
+def report(items: list[dict[str, Any]]) -> None:
     for name in ("claims_tests", "case_question"):
         subset = [item for item in items if item["name"] == name]
         errors = [item for item in subset if "error" in item]

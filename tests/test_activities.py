@@ -2,6 +2,7 @@ import asyncio
 import sys
 import time
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -163,7 +164,7 @@ class _FakeToolCall:
 class _FakeClient:
     """Stands in for AsyncOpenAI: records the kwargs and returns a canned reply or raises."""
 
-    created: list[dict] = []
+    created: ClassVar[list[dict]] = []
 
     def __init__(self, reply, **kwargs) -> None:
         self.kwargs = kwargs
@@ -209,7 +210,8 @@ def llm(monkeypatch):
     return state
 
 
-def test_call_llm_returns_plain_assistant_message(llm, capsys):
+def test_call_llm_returns_plain_assistant_message(llm, caplog):
+    caplog.set_level("INFO", logger="harness")
     llm["reply"] = _reply(content="done")
 
     result = asyncio.run(
@@ -218,7 +220,7 @@ def test_call_llm_returns_plain_assistant_message(llm, capsys):
 
     assert result == {"role": "assistant", "content": "done"}
     assert "tool_calls" not in result
-    assert "local-qwen3.5" in capsys.readouterr().out
+    assert "local-qwen3.5" in caplog.text
 
 
 def test_call_llm_returns_tool_calls_as_dicts(llm):
@@ -240,13 +242,14 @@ def test_call_llm_passes_endpoint_and_disables_client_retries(llm):
     assert _FakeClient.created[0]["max_retries"] == 0
 
 
-def test_call_llm_handles_missing_usage(llm, capsys):
+def test_call_llm_handles_missing_usage(llm, caplog):
+    caplog.set_level("INFO", logger="harness")
     llm["reply"] = _reply(content="ok", usage=False)
 
     result = asyncio.run(_activities().call_llm("m", []))
 
     assert result["content"] == "ok"
-    assert "in=?, out=?" in capsys.readouterr().out
+    assert "in=?, out=?" in caplog.text
 
 
 def test_call_llm_lets_api_errors_reach_temporal(llm):
