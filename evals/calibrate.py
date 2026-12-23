@@ -7,19 +7,17 @@ Calls the judge model, so it is not part of `invoke test`.
 import argparse
 import asyncio
 import json
-import os
 from pathlib import Path
 
-from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
 EVALS = Path(__file__).parent
-ROOT = EVALS.parent
 
 from evals.grading import (
     CLAIMS_TESTS_NOTE, CLAIMS_TESTS_QUESTION, JudgeError, JudgeSpec, load_case,
 )
 from evals.judge import ask_judge
+from harness.settings import Settings, load_settings
 
 LABELS = EVALS / "calibration" / "labels.json"
 CASES = EVALS / "cases" / "smoke"
@@ -46,10 +44,10 @@ def build_items(records: list[dict], labels: dict, specs: dict[str, JudgeSpec]) 
     return items
 
 
-async def judge_all(items: list[dict]) -> None:
+async def judge_all(settings: Settings, items: list[dict]) -> None:
     gate = asyncio.Semaphore(CONCURRENCY)
     async with AsyncOpenAI(
-        base_url=os.environ["LITELLM_BASE_URL"], api_key=os.environ["LITELLM_API_KEY"],
+        base_url=settings.base_url, api_key=settings.api_key,
         max_retries=0, timeout=60,
     ) as client:
         async def one(item: dict) -> None:
@@ -88,7 +86,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", type=Path, default=EVALS / "results-2026-12-11.jsonl")
     args = parser.parse_args()
-    load_dotenv(ROOT / ".env")
+    settings = load_settings()
     with args.results.open(encoding="utf-8") as lines:
         records = [json.loads(line) for line in lines]
     labels = json.loads(LABELS.read_text(encoding="utf-8"))
@@ -98,7 +96,7 @@ def main() -> None:
         if case.judge is not None:
             specs[case.name] = case.judge
     items = build_items(records, labels, specs)
-    asyncio.run(judge_all(items))
+    asyncio.run(judge_all(settings, items))
     report(items)
 
 

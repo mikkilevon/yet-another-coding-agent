@@ -8,7 +8,6 @@ Calls a model, so it is not part of `invoke test`.
 import argparse
 import asyncio
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -17,7 +16,6 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from dotenv import load_dotenv
 from openai import AsyncOpenAI, OpenAIError
 from temporalio.client import Client, WorkflowFailureError
 
@@ -30,6 +28,7 @@ from evals.grading import (
 from evals.judge import JUDGE_MODEL, ask_judge
 from evals.records import group_records, new_batch_id, pass_counts, prompt_hash
 from harness.prompts import SYSTEM, TOOLS
+from harness.settings import Settings, load_settings
 from harness.workflows import TASK_QUEUE, CodingAgent, RunInput
 from evals.fixtures import prepare_workdir, remove_tree
 
@@ -156,15 +155,16 @@ def print_summary(records: list[dict]) -> None:
         print(f"{'total':<30}{sum(p for p, _ in counts.values())}/{len(group)}")
 
 
-async def run_all(case_dirs: list[Path], model: str, trials: int, max_steps: int) -> list[dict]:
+async def run_all(settings: Settings, case_dirs: list[Path], model: str, trials: int,
+                  max_steps: int) -> list[dict]:
     check_judge_is_not_agent(JUDGE_MODEL, model)
     judge_client = AsyncOpenAI(
-        base_url=os.environ["LITELLM_BASE_URL"], api_key=os.environ["LITELLM_API_KEY"],
+        base_url=settings.base_url, api_key=settings.api_key,
         max_retries=0, timeout=60,
     )
     client = await Client.connect(
-        os.getenv("TEMPORAL_ADDRESS", "localhost:7233"),
-        namespace=os.getenv("TEMPORAL_NAMESPACE", "default"),
+        settings.temporal_address,
+        namespace=settings.temporal_namespace,
         connect_timeout=timedelta(seconds=10),
     )
     run_info = run_info_for()
@@ -192,11 +192,11 @@ def main() -> None:
                         help="model calls per trial, unless the case sets max_steps")
     args = parser.parse_args()
 
-    load_dotenv(ROOT / ".env")
+    settings = load_settings()
     case_dirs = sorted(path for path in args.cases.iterdir() if (path / "case.json").is_file())
     if not case_dirs:
         sys.exit(f"No case.json folders in {args.cases}")
-    records = asyncio.run(run_all(case_dirs, args.model, args.trials, args.max_steps))
+    records = asyncio.run(run_all(settings, case_dirs, args.model, args.trials, args.max_steps))
     print_summary(records)
     if not all(record["passed"] for record in records):
         sys.exit(1)
