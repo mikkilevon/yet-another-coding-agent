@@ -35,4 +35,4 @@ def test_prompt_hash_matches_the_recorded_windows_batches():
     """A deliberate prompt or tool change updates this hash. Run the evals before and after it."""
     windows_tools = [*prompts.TOOLS[:-1], prompts.run_command_tool("win32")]
 
-    assert prompt_hash(prompts.SYSTEM, windows_tools) == "e133cebeac8c"
+    assert prompt_hash(prompts.SYSTEM, windows_tools) == "189f226a3e9b"
