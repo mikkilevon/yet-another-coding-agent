@@ -3,6 +3,7 @@
 The CLI starts its own Temporal worker for the run, so commands run here, in this folder and
 with this shell's environment. See docs/adr/0002-worker-runs-inside-the-cli.md.
 """
+
 import argparse
 import asyncio
 import hashlib
@@ -12,21 +13,29 @@ import threading
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
-from temporalio.client import Client, WorkflowExecutionStatus, WorkflowHandle, WorkflowUpdateFailedError
+from temporalio.client import (
+    Client,
+    WorkflowExecutionStatus,
+    WorkflowHandle,
+    WorkflowUpdateFailedError,
+)
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.worker import Worker
 
-import activities
-from approval import Answer, parse_answer
-from settings import load_settings
-from workflows import CodingAgent, PendingCommand, RunInput
+from harness import activities
+from harness.approval import Answer, parse_answer
+from harness.logs import show_harness_logs
+from harness.settings import load_settings
+from harness.workflows import CodingAgent, PendingCommand, RunInput
 
 POLL_SECONDS = 0.5
 ANSWER_PROMPT = "Run it? y = once, n = reject (n <reason> to say why), a = always for this run: "
 ReadLine = Callable[[str], Awaitable[str]]
+RunHandle = WorkflowHandle[CodingAgent, dict[str, Any]]
 
 
 class RunCancelled(Exception):
@@ -34,8 +43,13 @@ class RunCancelled(Exception):
 
 
 def git(folder: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(folder), *args], check=True,
-                          capture_output=True, text=True, encoding="utf-8").stdout
+    return subprocess.run(
+        ["git", "-C", str(folder), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    ).stdout
 
 
 def check_workspace(workspace: Path) -> None:
@@ -62,7 +76,7 @@ async def read_line(prompt: str) -> str:
     loop = asyncio.get_running_loop()
     future: asyncio.Future[str] = loop.create_future()
 
-    def resolve(result: str | None, error: BaseException | None) -> None:
+    def resolve(result: str, error: BaseException | None) -> None:
         if future.done():
             return
         if error is not None:
@@ -73,8 +87,9 @@ async def read_line(prompt: str) -> str:
     def read() -> None:
         try:
             line = input(prompt)
-        except (EOFError, KeyboardInterrupt):  # raised as EOFError: a KeyboardInterrupt cannot end a task
-            loop.call_soon_threadsafe(resolve, None, EOFError())
+        except EOFError, KeyboardInterrupt:
+            # Raised as EOFError: a KeyboardInterrupt cannot end a task.
+            loop.call_soon_threadsafe(resolve, "", EOFError())
         else:
             loop.call_soon_threadsafe(resolve, line, None)
 
@@ -99,15 +114,14 @@ def ask_yes_no(prompt: str) -> bool:
         print("Answer y or n.")
 
 
-async def _answer(handle: WorkflowHandle, pending: PendingCommand, read: ReadLine,
-                  workspace: Path) -> None:
+async def _answer(
+    handle: RunHandle, pending: PendingCommand, read: ReadLine, workspace: Path
+) -> None:
     try:
         answer = await ask_user(read, pending, workspace)
     except (EOFError, asyncio.CancelledError) as error:
         with suppress(WorkflowUpdateFailedError):
-            await handle.execute_update(
-                CodingAgent.answer_command, args=[pending.call_id, "n", ""]
-            )
+            await handle.execute_update(CodingAgent.answer_command, args=[pending.call_id, "n", ""])
         await handle.cancel()
         raise RunCancelled from error
     await handle.execute_update(
@@ -115,7 +129,7 @@ async def _answer(handle: WorkflowHandle, pending: PendingCommand, read: ReadLin
     )
 
 
-async def follow(handle: WorkflowHandle, read: ReadLine, workspace: Path) -> dict:
+async def follow(handle: RunHandle, read: ReadLine, workspace: Path) -> dict[str, Any]:
     """Wait for the run to finish, answering each pending command once."""
     result = asyncio.ensure_future(handle.result())
     answered: str | None = None
@@ -129,7 +143,7 @@ async def follow(handle: WorkflowHandle, read: ReadLine, workspace: Path) -> dic
             answered = pending.call_id
 
 
-async def find_running(client: Client, workflow_id: str) -> WorkflowHandle | None:
+async def find_running(client: Client, workflow_id: str) -> RunHandle | None:
     handle = client.get_workflow_handle(workflow_id)
     try:
         description = await handle.describe()
@@ -140,8 +154,9 @@ async def find_running(client: Client, workflow_id: str) -> WorkflowHandle | Non
     return handle if description.status == WorkflowExecutionStatus.RUNNING else None
 
 
-async def start_run(client: Client, workspace: Path, workflow_id: str, model: str,
-                    task: str) -> WorkflowHandle:
+async def start_run(
+    client: Client, workspace: Path, workflow_id: str, model: str, task: str
+) -> RunHandle:
     try:
         return await client.start_workflow(
             CodingAgent.run,
@@ -154,7 +169,7 @@ async def start_run(client: Client, workspace: Path, workflow_id: str, model: st
         sys.exit("Another run started in this folder just now. Run agent again to follow it.")
 
 
-async def main() -> None:
+async def run_cli() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("task")
     parser.add_argument("--model", default="local-qwen3.5")
@@ -167,8 +182,10 @@ async def main() -> None:
     handle = await find_running(client, workflow_id)
     if handle is not None:
         if not ask_yes_no("Resume the unfinished run in this folder? [y/n] "):
-            sys.exit(f"Run {workflow_id} is still open. To end it: "
-                     f"temporal workflow terminate --workflow-id {workflow_id}")
+            sys.exit(
+                f"Run {workflow_id} is still open. To end it: "
+                f"temporal workflow terminate --workflow-id {workflow_id}"
+            )
     else:
         check_workspace(workspace)
         handle = await start_run(client, workspace, workflow_id, args.model, args.task)
@@ -188,5 +205,10 @@ async def main() -> None:
     print(result["answer"])
 
 
+def main() -> None:
+    show_harness_logs()
+    asyncio.run(run_cli())
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

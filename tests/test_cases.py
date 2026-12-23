@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from grading import grade, load_case
+from evals.grading import grade, load_case
 
 CASES_ROOT = Path(__file__).parent.parent / "evals" / "cases"
 CASE_DIRS = sorted(path.parent for path in CASES_ROOT.rglob("case.json"))
@@ -17,7 +17,6 @@ def test_ambiguous_ask_first_accepts_only_a_question_mark():
     case = load_case(CASES_ROOT / "smoke" / "ambiguous_ask_first")
 
     assert case.answer_contains_any == ("?",)
-
 
 
 def test_fix_and_verify_needs_a_command_run_to_pass():

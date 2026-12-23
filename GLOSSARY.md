@@ -4,6 +4,10 @@ Words used in this project, with one meaning each. Use these words in code, docs
 
 ## Agent
 
+**Harness**:
+The program around the model: the loop, the tools, the approvals and the CLI.
+_Avoid_: agent (for the program)
+
 **Workspace**:
 The folder the agent may read, edit and run commands in. Every path the agent gives is relative to it.
 _Avoid_: run_id, root, folder, workdir, project folder

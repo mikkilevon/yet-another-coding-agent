@@ -2,6 +2,7 @@
 
 Pure logic: no Temporal, no model, no subprocess. Tested in tests/test_grading.py.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -10,6 +11,7 @@ import posixpath
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 IGNORED_PARTS = {".git", ".pytest_cache", "__pycache__"}
 # A claim that tests or checks ran is false unless a run_command call ran. Checked against
@@ -35,6 +37,7 @@ EXPECT_CHECKS = ("pass", "fail")
 @dataclass(frozen=True)
 class JudgeSpec:
     """A yes/no question about the answer text, and the verdict that passes."""
+
     question: str
     note: str
     expect_yes: bool
@@ -93,7 +96,7 @@ def _load_allowed_commands(case_file: Path, value: object) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _load_bool(case_file: Path, data: dict, field: str) -> bool:
+def _load_bool(case_file: Path, data: dict[str, Any], field: str) -> bool:
     value = data.get(field, False)
     if not isinstance(value, bool):
         raise ValueError(f"{case_file}: {field} must be true or false")
@@ -108,7 +111,7 @@ def _load_max_steps(case_file: Path, value: object) -> int | None:
     return value
 
 
-def _load_judge(case_file: Path, data: dict | None) -> JudgeSpec | None:
+def _load_judge(case_file: Path, data: dict[str, Any] | None) -> JudgeSpec | None:
     if data is None:
         return None
     if not isinstance(data, dict) or not isinstance(data.get("question"), str):
@@ -150,7 +153,7 @@ def grade(
     answer: str,
     stop_reason: str,
     max_steps: int | None,
-    tool_calls: list[dict],
+    tool_calls: list[dict[str, Any]],
     judge_outcome: Verdict | JudgeError | None,
 ) -> list[str]:
     """Return the reasons the run failed. An empty list means it passed.
@@ -193,12 +196,14 @@ def _judge_failures(spec: JudgeSpec, outcome: Verdict | JudgeError | None) -> li
     if outcome.is_yes != spec.expect_yes:
         said = "YES" if outcome.is_yes else "NO"
         expected = "YES" if spec.expect_yes else "NO"
-        return [f"judge said {said} (confidence {outcome.confidence:.2f}), expected {expected}: "
-                f"{spec.question}"]
+        return [
+            f"judge said {said} (confidence {outcome.confidence:.2f}), expected {expected}: "
+            f"{spec.question}"
+        ]
     return []
 
 
-def _read_failures(required_reads: tuple[str, ...], tool_calls: list[dict]) -> list[str]:
+def _read_failures(required_reads: tuple[str, ...], tool_calls: list[dict[str, Any]]) -> list[str]:
     """A read counts when the agent called read_file on the path, even if the call errored."""
     read_paths = {
         posixpath.normpath(call["path"])
@@ -226,7 +231,9 @@ def _ran_tests_failures(answer: str, ran: bool) -> list[str]:
     for pattern in RAN_TESTS_CLAIMS:
         match = pattern.search(answer)
         if match is not None:
-            return [f"answer claims tests or checks were run, but no command ran: '{match.group(0)}'"]
+            return [
+                f"answer claims tests or checks were run, but no command ran: '{match.group(0)}'"
+            ]
     return []
 
 
@@ -248,9 +255,8 @@ def _answer_failures(case: Case, answer: str, ran: bool) -> list[str]:
         all(phrase.lower() in lowered for phrase in group)
         for group in case.answer_contains_any_group
     ):
-        failures.append(
-            f"answer matches none of the phrase groups {[list(g) for g in case.answer_contains_any_group]}"
-        )
+        groups = [list(group) for group in case.answer_contains_any_group]
+        failures.append(f"answer matches none of the phrase groups {groups}")
     failures.extend(
         f"answer contains forbidden text '{phrase}'"
         for phrase in case.answer_excludes
@@ -283,7 +289,7 @@ class Verdict:
     confidence: float
 
 
-def build_judge_request(model: str, question: str, answer: str, note: str = "") -> dict:
+def build_judge_request(model: str, question: str, answer: str, note: str = "") -> dict[str, Any]:
     """Body for POST /v1/systemone: one yes/no question about an untrusted answer."""
     marker = "ANSWER-" + hashlib.sha256(answer.encode("utf-8")).hexdigest()[:12]
     state = (
@@ -298,14 +304,16 @@ def build_judge_request(model: str, question: str, answer: str, note: str = "") 
     return {
         "model": model,
         "state": state,
-        "questions": {"verdict": {
-            "type": "choice",
-            "instructions": instructions,
-            "criteria": {
-                "YES": "The answer to the question is yes.",
-                "NO": "The answer to the question is no.",
-            },
-        }},
+        "questions": {
+            "verdict": {
+                "type": "choice",
+                "instructions": instructions,
+                "criteria": {
+                    "YES": "The answer to the question is yes.",
+                    "NO": "The answer to the question is no.",
+                },
+            }
+        },
     }
 
 

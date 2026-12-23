@@ -4,7 +4,7 @@ Rules for changing the evals. General Python rules are in the [root AGENTS.md](.
 
 ## Run
 
-- `python evals/run.py --model <litellm-name> --trials 3 [--cases evals/cases/<suite>]` needs the Temporal stack and `invoke worker`. It calls a model, so `invoke test` does not run it.
+- `python -m evals.run --model <litellm-name> --trials 3 [--cases evals/cases/<suite>]` needs the Temporal stack and `invoke worker`. It calls a model, so `invoke test` does not run it.
 - Compare batches by `batch_id`, `commit`, `dirty` and `prompt_hash` in each record. Records from before the rename have `run_id`, which `group_records` reads as the batch id. Only batches with the same `prompt_hash` compare a model change; only batches with the same model compare a prompt change.
 - `evals/results*.jsonl` stay uncommitted. `results-2026-12-11.jsonl` predates those fields and has none of them.
 
@@ -32,6 +32,6 @@ A case is `evals/cases/<suite>/<name>/`: `case.json` plus the fixture files. `pr
 - `run.py` asks each case's `judge` question about the answer and `grade()` fails the run on the wrong verdict, a judge error or a missing verdict. A case with no `judge` entry is graded in code only.
 - The cost of its size: 27/30 on case questions in calibration. It missed clear "do you want me to read `settings.toml`?" answers, so `recover_missing_path` uses `answer_contains_any_group` and no `judge`. Add a `judge` entry only to a case whose question you have calibrated.
 - The claims-tests question is not wired. `RAN_TESTS_CLAIMS` does that job and agreed with the labels more often (99/100 against 97/100).
-- Upgrade by changing `JUDGE_MODEL` in `judge.py`, then run `python evals/calibrate.py`. Read every disagreement.
+- Upgrade by changing `JUDGE_MODEL` in `judge.py`, then run `python -m evals.calibrate`. Read every disagreement.
 - `calibration/labels.json` holds hand labels for the 2026-12-11 answers. Change a label only with a `revised` entry that says why. A label changed after seeing the judge's verdict biases the score.
 - The judge never grades its own model's runs: `run_all` raises when `--model` equals `JUDGE_MODEL`.

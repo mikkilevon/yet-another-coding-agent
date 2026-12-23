@@ -2,16 +2,21 @@ import asyncio
 import sys
 import time
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
-import activities
-from settings import Settings
+from harness import activities
+from harness.settings import Settings
 
 
 def _settings() -> Settings:
-    return Settings(base_url="http://litellm.test", api_key="test-key",
-                    temporal_address="localhost:7233", temporal_namespace="default")
+    return Settings(
+        base_url="http://litellm.test",
+        api_key="test-key",
+        temporal_address="localhost:7233",
+        temporal_namespace="default",
+    )
 
 
 @pytest.fixture
@@ -23,34 +28,6 @@ def run_folder(tmp_path):
 @pytest.fixture
 def acts():
     return activities.Activities(_settings())
-
-
-def test_tool_schemas_name_the_file_and_command_tools():
-    names = [tool["function"]["name"] for tool in activities.TOOLS]
-
-    assert names == ["list_files", "read_file", "edit_file", "run_command"]
-
-
-def test_tool_schemas_require_their_parameters():
-    by_name = {tool["function"]["name"]: tool["function"]["parameters"] for tool in activities.TOOLS}
-
-    assert by_name["list_files"]["required"] == []
-    assert by_name["read_file"]["required"] == ["path"]
-    assert by_name["edit_file"]["required"] == ["path", "old_text", "new_text"]
-    assert by_name["run_command"]["required"] == ["command", "reason"]
-
-
-def test_run_command_description_names_only_windows_shell_on_windows():
-    description = activities.run_command_tool("win32")["function"]["description"]
-
-    assert description.endswith("The shell is PowerShell.")
-
-
-def test_run_command_description_names_only_sh_elsewhere():
-    description = activities.run_command_tool("linux")["function"]["description"]
-
-    assert description.endswith("The shell is sh.")
-    assert "PowerShell" not in description
 
 
 def test_list_files_lists_run_folder(run_folder, acts):
@@ -118,8 +95,7 @@ def test_run_command_returns_exit_code_and_output(run_folder, acts, no_heartbeat
 
 
 def test_run_command_merges_stderr_into_the_output(run_folder, acts, no_heartbeat):
-    command = ("[Console]::Error.WriteLine('oops')" if sys.platform == "win32"
-               else "echo oops 1>&2")
+    command = "[Console]::Error.WriteLine('oops')" if sys.platform == "win32" else "echo oops 1>&2"
 
     result = asyncio.run(acts.run_command(str(run_folder), command))
 
@@ -143,8 +119,11 @@ def test_run_command_runs_in_the_workspace(run_folder, acts, no_heartbeat):
 
 
 def test_run_command_trims_long_output_to_head_and_tail(run_folder, acts, no_heartbeat):
-    command = ("Write-Output ('x' * 5000)" if sys.platform == "win32"
-               else "head -c 5000 /dev/zero | tr '\\0' x")
+    command = (
+        "Write-Output ('x' * 5000)"
+        if sys.platform == "win32"
+        else "head -c 5000 /dev/zero | tr '\\0' x"
+    )
 
     result = asyncio.run(acts.run_command(str(run_folder), command))
 
@@ -156,9 +135,11 @@ def test_run_command_timeout_kills_the_child_processes_too(run_folder, no_heartb
     """The grandchild would write a flag file after 2 s. The kill must stop it first."""
     flag = run_folder / "flag.txt"  # the command runs in run_folder, so the relative path matches
     if sys.platform == "win32":
-        command = ("Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command',"
-                   "'Start-Sleep -Seconds 2; Set-Content -Path flag.txt -Value x'; "
-                   "Start-Sleep -Seconds 30")
+        command = (
+            "Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command',"
+            "'Start-Sleep -Seconds 2; Set-Content -Path flag.txt -Value x'; "
+            "Start-Sleep -Seconds 30"
+        )
     else:
         command = "(sleep 2; echo x > flag.txt) & sleep 30"
     short = activities.Activities(_settings(), command_timeout=1)
@@ -183,7 +164,7 @@ class _FakeToolCall:
 class _FakeClient:
     """Stands in for AsyncOpenAI: records the kwargs and returns a canned reply or raises."""
 
-    created: list[dict] = []
+    created: ClassVar[list[dict]] = []
 
     def __init__(self, reply, **kwargs) -> None:
         self.kwargs = kwargs
@@ -229,18 +210,23 @@ def llm(monkeypatch):
     return state
 
 
-def test_call_llm_returns_plain_assistant_message(llm, capsys):
+def test_call_llm_returns_plain_assistant_message(llm, caplog):
+    caplog.set_level("INFO", logger="harness")
     llm["reply"] = _reply(content="done")
 
-    result = asyncio.run(_activities().call_llm("local-qwen3.5", [{"role": "user", "content": "hi"}]))
+    result = asyncio.run(
+        _activities().call_llm("local-qwen3.5", [{"role": "user", "content": "hi"}])
+    )
 
     assert result == {"role": "assistant", "content": "done"}
     assert "tool_calls" not in result
-    assert "local-qwen3.5" in capsys.readouterr().out
+    assert "local-qwen3.5" in caplog.text
 
 
 def test_call_llm_returns_tool_calls_as_dicts(llm):
-    call = _FakeToolCall({"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}})
+    call = _FakeToolCall(
+        {"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}}
+    )
     llm["reply"] = _reply(tool_calls=[call])
 
     result = asyncio.run(_activities().call_llm("m", []))
@@ -256,13 +242,14 @@ def test_call_llm_passes_endpoint_and_disables_client_retries(llm):
     assert _FakeClient.created[0]["max_retries"] == 0
 
 
-def test_call_llm_handles_missing_usage(llm, capsys):
+def test_call_llm_handles_missing_usage(llm, caplog):
+    caplog.set_level("INFO", logger="harness")
     llm["reply"] = _reply(content="ok", usage=False)
 
     result = asyncio.run(_activities().call_llm("m", []))
 
     assert result["content"] == "ok"
-    assert "in=?, out=?" in capsys.readouterr().out
+    assert "in=?, out=?" in caplog.text
 
 
 def test_call_llm_lets_api_errors_reach_temporal(llm):

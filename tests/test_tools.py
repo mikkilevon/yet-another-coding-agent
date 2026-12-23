@@ -1,6 +1,8 @@
+import re
+
 import pytest
 
-import tools
+from harness import tools
 
 
 def test_safe_path_returns_file_inside_root(tmp_path):
@@ -44,7 +46,9 @@ def test_list_files_reports_empty_folder(tmp_path):
 def test_existing_file_lists_available_files_when_missing(tmp_path):
     (tmp_path / "real.txt").write_text("x", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="no file 'missing.txt'. Available files:\nreal.txt"):
+    with pytest.raises(
+        ValueError, match=re.escape("no file 'missing.txt'. Available files:\nreal.txt")
+    ):
         tools.existing_file(tmp_path, "missing.txt")
 
 
