@@ -1,16 +1,24 @@
 model_list:
   # --- Local (Ollama) ---
+  # max_input_tokens must match OLLAMA_CONTEXT_LENGTH in docker-compose.yml.
   - model_name: local-coder
     litellm_params:
       model: ollama_chat/qwen2.5-coder:7b
       api_base: http://ollama:11434
     model_info:
       supports_function_calling: true
+      max_input_tokens: 8192
+      input_cost_per_token: 0
+      output_cost_per_token: 0
 
   - model_name: tev1
     litellm_params:
       model: ollama/tev1
       api_base: http://ollama:11434
+    model_info:
+      max_input_tokens: 8192
+      input_cost_per_token: 0
+      output_cost_per_token: 0
 
   - model_name: local-qwen3
     litellm_params:
@@ -18,6 +26,9 @@ model_list:
       api_base: http://ollama:11434
     model_info:
       supports_function_calling: true
+      max_input_tokens: 8192
+      input_cost_per_token: 0
+      output_cost_per_token: 0
 
   - model_name: local-qwen3.5
     litellm_params:
@@ -25,11 +36,19 @@ model_list:
       api_base: http://ollama:11434
     model_info:
       supports_function_calling: true
+      max_input_tokens: 8192
+      input_cost_per_token: 0
+      output_cost_per_token: 0
 
   # --- Anthropic (direct API) ---
   - model_name: claude-sonnet
     litellm_params:
       model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  - model_name: claude-haiku
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
       api_key: os.environ/ANTHROPIC_API_KEY
 
   # --- OpenAI ---
@@ -44,6 +63,27 @@ model_list:
   - model_name: bedrock-nova-lite
     litellm_params:
       model: bedrock/eu.amazon.nova-lite-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-nova-2-lite
+    litellm_params:
+      model: bedrock/eu.amazon.nova-2-lite-v1:0
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-glm-4.7
+    litellm_params:
+      model: bedrock/eu-north-1/zai.glm-4.7-flash
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+      aws_region_name: os.environ/AWS_REGION_NAME
+
+  - model_name: bedrock-haiku-4.5
+    litellm_params:
+      model: eu.anthropic.claude-haiku-4-5-20251001-v1:0
       aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
       aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
       aws_region_name: os.environ/AWS_REGION_NAME
