@@ -24,14 +24,14 @@ from temporalio.client import Client, WorkflowFailureError
 EVALS = Path(__file__).parent
 ROOT = EVALS.parent
 
-from harness.activities import TOOLS
 from evals.grading import (
     Case, JudgeError, Verdict, check_judge_is_not_agent, grade, load_case, snapshot,
 )
 from evals.judge import JUDGE_MODEL, ask_judge
 from evals.records import group_records, new_batch_id, pass_counts, prompt_hash
-from harness.workflows import SYSTEM, TASK_QUEUE, CodingAgent, RunInput
-from evals.workspace import prepare_workdir, remove_tree
+from harness.prompts import SYSTEM, TOOLS
+from harness.workflows import TASK_QUEUE, CodingAgent, RunInput
+from evals.fixtures import prepare_workdir, remove_tree
 
 DEFAULT_CASES = EVALS / "cases" / "smoke"
 DEFAULT_MAX_STEPS = 30

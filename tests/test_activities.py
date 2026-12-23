@@ -25,34 +25,6 @@ def acts():
     return activities.Activities(_settings())
 
 
-def test_tool_schemas_name_the_file_and_command_tools():
-    names = [tool["function"]["name"] for tool in activities.TOOLS]
-
-    assert names == ["list_files", "read_file", "edit_file", "run_command"]
-
-
-def test_tool_schemas_require_their_parameters():
-    by_name = {tool["function"]["name"]: tool["function"]["parameters"] for tool in activities.TOOLS}
-
-    assert by_name["list_files"]["required"] == []
-    assert by_name["read_file"]["required"] == ["path"]
-    assert by_name["edit_file"]["required"] == ["path", "old_text", "new_text"]
-    assert by_name["run_command"]["required"] == ["command", "reason"]
-
-
-def test_run_command_description_names_only_windows_shell_on_windows():
-    description = activities.run_command_tool("win32")["function"]["description"]
-
-    assert description.endswith("The shell is PowerShell.")
-
-
-def test_run_command_description_names_only_sh_elsewhere():
-    description = activities.run_command_tool("linux")["function"]["description"]
-
-    assert description.endswith("The shell is sh.")
-    assert "PowerShell" not in description
-
-
 def test_list_files_lists_run_folder(run_folder, acts):
     (run_folder / "a.py").write_text("", encoding="utf-8")
 

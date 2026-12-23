@@ -13,35 +13,8 @@ from openai import AsyncOpenAI
 from temporalio import activity
 
 from harness import tools
+from harness.prompts import TOOLS
 from harness.settings import Settings
-
-
-def _function(name: str, description: str, *params: str) -> dict:
-    return {"type": "function", "function": {
-        "name": name,
-        "description": description,
-        "parameters": {
-            "type": "object",
-            "properties": {p: {"type": "string"} for p in params},
-            "required": list(params),
-        },
-    }}
-
-
-def run_command_tool(platform: str) -> dict:
-    """The run_command schema, naming only the shell this platform uses."""
-    return _function("run_command",
-                     f"Run one shell command in the project folder. The shell is {tools.shell_name(platform)}.",
-                     "command", "reason")
-
-
-TOOLS = [
-    _function("list_files", "List all files in the project."),
-    _function("read_file", "Read a file. Path is relative to the project root.", "path"),
-    _function("edit_file", "Replace text old_text, which must occur exactly once, with new_text, on file at path.",
-              "path", "old_text", "new_text"),
-    run_command_tool(sys.platform),
-]
 
 
 READ_GRACE_SECONDS = 5
