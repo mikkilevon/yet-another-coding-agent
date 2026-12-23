@@ -1,9 +1,10 @@
 """File tools as plain functions: no Temporal, no model, easy to test."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from difflib import SequenceMatcher, get_close_matches
 from itertools import islice
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 MAX_CHARS = 4000
 MAX_MATCHES = 5
@@ -14,7 +15,7 @@ NAME_SIMILARITY = 0.75
 class MissingPathError(ValueError):
     """The model named a file or folder that does not exist."""
 
-    def __init__(self, path: str, kind: str) -> None:
+    def __init__(self, path: str, kind: Literal["file", "folder"]) -> None:
         super().__init__(f"no {kind} '{path}'. Call list_files to see what exists")
         self.path = path
         self.kind = kind
@@ -37,22 +38,33 @@ def existing_folder(root: Path, path: str) -> Path:
     return target
 
 
-def _entries_on_disk(folder: Path) -> dict[str, bool]:
-    """Every name in the folder except .git, and whether it is a folder."""
-    return {item.name: item.is_dir() for item in folder.iterdir() if item.name != ".git"}
+def _entries_on_disk(folder: Path) -> set[str]:
+    """The names in the folder except .git. Folders end in /."""
+    return {
+        f"{item.name}/" if item.is_dir() else item.name
+        for item in folder.iterdir()
+        if item.name != ".git"
+    }
 
 
-def _entries_in_git(root: Path, prefix: Path, git_files: list[str]) -> dict[str, bool]:
+def _entries_in_git(root: Path, prefix: str, git_files: list[str]) -> set[str]:
     """Like _entries_on_disk, for the files git shows. Git still lists files deleted from disk."""
-    start = "" if prefix == Path() else f"{prefix.as_posix()}/"
-    entries: dict[str, bool] = {}
+    entries: set[str] = set()
     for file in git_files:
-        name, is_nested, _ = file.removeprefix(start).partition("/")
-        if not file.startswith(start) or name in entries or not (root / file).exists():
+        # Git shows an untracked nested repo as one entry, "vendor/dep/", and not its files.
+        if not file.startswith(prefix) or file == prefix:
+            continue
+        name, separator, _ = file.removeprefix(prefix).partition("/")
+        if name + separator in entries or not (root / file).exists():
             continue
         # A submodule is one entry without a slash, but it is a folder.
-        entries[name] = bool(is_nested) or (root / file).is_dir()
+        is_folder = separator or (root / file).is_dir()
+        entries.add(f"{name}/" if is_folder else name)
     return entries
+
+
+def _not_shown(count: int) -> str:
+    return f"[{count} more entries not shown]"
 
 
 def format_listing(entries: list[str], limit: int = MAX_CHARS) -> str:
@@ -60,14 +72,14 @@ def format_listing(entries: list[str], limit: int = MAX_CHARS) -> str:
     text = "\n".join(entries)
     if len(text) <= limit:
         return text or "(empty folder)"
-    room = limit - len(f"[{len(entries)} more entries not shown]")
+    room = limit - len(_not_shown(len(entries)))
     shown: list[str] = []
     for entry in entries:
         room -= len(entry) + 1
         if room < 0:
             break
         shown.append(entry)
-    return "\n".join([*shown, f"[{len(entries) - len(shown)} more entries not shown]"])
+    return "\n".join([*shown, _not_shown(len(entries) - len(shown))])
 
 
 def list_folder(root: Path, path: str, git_files: list[str]) -> str:
@@ -76,43 +88,53 @@ def list_folder(root: Path, path: str, git_files: list[str]) -> str:
     Shows what git shows. A folder git has nothing for, such as an ignored one, is read from disk.
     """
     folder = existing_folder(root, path)
-    prefix = folder.relative_to(root.resolve())
-    entries = _entries_in_git(root, prefix, git_files) or _entries_on_disk(folder)
-    folders = sorted(f"{(prefix / name).as_posix()}/" for name in entries if entries[name])
-    files = sorted((prefix / name).as_posix() for name in entries if not entries[name])
-    return format_listing(folders + files)
+    relative = folder.relative_to(root.resolve())
+    prefix = "" if relative == Path() else f"{relative.as_posix()}/"
+    try:
+        entries = _entries_in_git(root, prefix, git_files) or _entries_on_disk(folder)
+    except PermissionError as error:
+        raise ValueError(f"may not read folder '{path}'") from error
+    in_order = sorted(entries, key=lambda entry: (not entry.endswith("/"), entry))
+    return format_listing([prefix + entry for entry in in_order])
 
 
-def _parent_folders(files: list[str]) -> set[str]:
-    return {
-        folder.as_posix()
-        for file in files
-        for folder in PurePosixPath(file).parents
-        if folder != PurePosixPath()
-    }
+def _folders_of(files: list[str]) -> set[str]:
+    """Every folder the files are in. A nested repo, "vendor/dep/", is a folder itself."""
+    folders = {folder.as_posix() for file in files for folder in PurePosixPath(file).parents}
+    nested_repos = {file.rstrip("/") for file in files if file.endswith("/")}
+    return (folders | nested_repos) - {"."}
 
 
-def close_matches(path: str, candidates: Iterable[str]) -> list[str]:
-    """Candidates with the same or a similar last name, the most similar whole path first."""
+def close_matches(
+    path: str, candidates: Iterable[str], is_match: Callable[[str], bool]
+) -> list[str]:
+    """Up to MAX_MATCHES candidates with the same last name, or else a similar one.
+
+    The most similar whole path comes first. is_match says whether a candidate may be suggested.
+    """
     wanted = path.replace("\\", "/").rstrip("/").lower()
     by_name: dict[str, list[str]] = {}
     for candidate in candidates:
         by_name.setdefault(PurePosixPath(candidate).name.lower(), []).append(candidate)
+
+    def best(names: list[str]) -> list[str]:
+        found = sorted(match for name in names for match in by_name.get(name, []))
+        found.sort(key=lambda match: SequenceMatcher(None, wanted, match.lower()).ratio())
+        return list(islice(filter(is_match, reversed(found)), MAX_MATCHES))
+
     name = PurePosixPath(wanted).name
-    similar = get_close_matches(name, by_name, n=MAX_MATCHES, cutoff=NAME_SIMILARITY)
-    names = [name] if name in by_name else similar
-    found = sorted(match for similar_name in names for match in by_name[similar_name])
-    return sorted(
-        found, key=lambda match: SequenceMatcher(None, wanted, match.lower()).ratio(), reverse=True
+    return best([name]) or best(
+        get_close_matches(name, by_name, n=MAX_MATCHES, cutoff=NAME_SIMILARITY)
     )
 
 
 def missing_path_text(root: Path, error: MissingPathError, git_files: list[str]) -> str:
     """The error with a few close matches, or as it is when nothing is close."""
-    is_folder = error.kind == "folder"
-    candidates = _parent_folders(git_files) if is_folder else git_files
-    existing = (m for m in close_matches(error.path, candidates) if (root / m).exists())
-    matches = [f"{match}/" if is_folder else match for match in islice(existing, MAX_MATCHES)]
+    if error.kind == "folder":
+        folders = close_matches(error.path, _folders_of(git_files), lambda m: (root / m).is_dir())
+        matches = [f"{folder}/" for folder in folders]
+    else:
+        matches = close_matches(error.path, git_files, lambda m: (root / m).is_file())
     if not matches:
         return str(error)
     return "\n".join([f"no {error.kind} '{error.path}'. Close matches:", *matches])

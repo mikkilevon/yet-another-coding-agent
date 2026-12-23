@@ -187,11 +187,10 @@ class CodingAgent:
         name = function["name"]
         try:
             args = json.loads(function["arguments"] or "{}")
-            if not isinstance(args, dict):
-                raise ValueError("arguments must be an object with string values")
-            # Models send null for an optional argument they leave out.
-            args = {key: value for key, value in args.items() if value is not None}
-            if not all(isinstance(value, str) for value in args.values()):
+            if isinstance(args, dict):
+                # Models send null for an optional argument they leave out.
+                args = {key: value for key, value in args.items() if value is not None}
+            if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
                 raise ValueError("arguments must be an object with string values")
             if name == "run_command":
                 return await self._run_command_tool(workspace, call["id"], args)

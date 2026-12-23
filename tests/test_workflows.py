@@ -1,6 +1,10 @@
 import asyncio
 import json
+import os
+import shutil
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from temporalio.exceptions import ActivityError
@@ -466,7 +470,7 @@ def test_list_files_hides_the_git_folder_without_a_repo(agent):
 
 @pytest.mark.parametrize("is_repo", [True, False])
 def test_list_files_keeps_a_huge_folder_under_the_limit(agent, is_repo):
-    _write(agent[1], "sub/a.py", *(f"image-{number:05}.txt" for number in range(1000)))
+    _write(agent[1], "sub/a.py", *(f"image-{number:05}.txt" for number in range(2000)))
     if is_repo:
         _git(agent[1], "init", "-q")
 
@@ -474,7 +478,7 @@ def test_list_files_keeps_a_huge_folder_under_the_limit(agent, is_repo):
 
     assert len("\n".join(lines)) <= tools.MAX_CHARS
     assert lines[:2] == ["sub/", "image-00000.txt"]
-    assert lines[-1] == f"[{1001 - len(lines[:-1])} more entries not shown]"
+    assert lines[-1] == f"[{2001 - len(lines[:-1])} more entries not shown]"
 
 
 @pytest.fixture
@@ -595,3 +599,46 @@ def test_a_mistyped_path_without_a_repo_gets_only_the_hint(agent):
     _write(agent[1], "src/cart.py")
 
     assert _read(agent, "cart.py") == "ERROR: no file 'cart.py'. Call list_files to see what exists"
+
+
+def test_list_files_shows_the_contents_of_a_nested_repo(repo_agent):
+    _write(repo_agent[1], "vendor/dep/x.py")
+    _git(repo_agent[1] / "vendor" / "dep", "init", "-q")
+
+    assert _list(repo_agent, path="vendor") == "vendor/dep/"
+    assert _list(repo_agent, path="vendor/dep") == "vendor/dep/x.py"
+    assert _list(repo_agent, path="dep") == "ERROR: no folder 'dep'. Close matches:\nvendor/dep/"
+    assert _read(repo_agent, "dep") == "ERROR: no file 'dep'. Call list_files to see what exists"
+
+
+def test_list_files_reports_a_folder_it_may_not_read(agent, monkeypatch):
+    (agent[1] / "locked").mkdir()
+
+    def refuse(folder):
+        raise PermissionError(folder)
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+
+    assert _list(agent, path="locked") == "ERROR: may not read folder 'locked'"
+
+
+def test_a_deleted_file_does_not_hide_a_similar_name(repo_agent):
+    _write(repo_agent[1], "src/cart.py", "src/carts.py")
+    _git(repo_agent[1], "add", "-A")
+    (repo_agent[1] / "src" / "cart.py").unlink()
+
+    assert _read(repo_agent, "cart.py") == (
+        "ERROR: no file 'cart.py'. Close matches:\nsrc/carts.py"
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows looks in the current folder")
+def test_list_files_does_not_run_a_git_program_from_the_workspace(repo_agent, monkeypatch):
+    folder = repo_agent[1]
+    _write(folder, "a.py", "debug.log")
+    shutil.copy(Path(os.environ["SYSTEMROOT"], "System32", "where.exe"), folder / "git.exe")
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    monkeypatch.chdir(folder)
+
+    # The copied program fails, and a failing git would make debug.log visible.
+    assert _list(repo_agent) == ".gitignore\na.py\ngit.exe"

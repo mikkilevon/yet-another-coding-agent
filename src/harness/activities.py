@@ -16,6 +16,7 @@ from openai import AsyncOpenAI
 from temporalio import activity
 
 from harness import tools
+from harness.git import run_git
 from harness.prompts import TOOLS
 from harness.settings import Settings
 
@@ -88,24 +89,13 @@ async def _run_shell(
 
 def _git_files(workspace: Path) -> list[str]:
     """Tracked and untracked files that git does not ignore. Empty when git cannot answer."""
+    options = ("-z", "--cached", "--others", "--exclude-standard")
     try:
-        result = subprocess.run(
-            [
-                "git",
-                # The project's git config can name a program here. It would run without
-                # approval. See docs/adr/0001-commands-need-approval.md.
-                *("-c", "core.fsmonitor=false"),
-                *("ls-files", "-z", "--cached", "--others", "--exclude-standard"),
-            ],
-            cwd=workspace,
-            capture_output=True,
-            check=True,
-            timeout=GIT_TIMEOUT_SECONDS,
-        )
+        output = run_git(workspace, "ls-files", *options, timeout=GIT_TIMEOUT_SECONDS)
     except (OSError, subprocess.SubprocessError) as error:
         logger.info("%s git cannot list the workspace: %s", _run_id(), type(error).__name__)
         return []
-    return [name for name in result.stdout.decode("utf-8", errors="replace").split("\0") if name]
+    return [name for name in output.decode("utf-8", errors="replace").split("\0") if name]
 
 
 async def _error_text(workspace: Path, error: ValueError) -> str:
