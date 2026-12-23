@@ -19,7 +19,6 @@ def test_ambiguous_ask_first_accepts_only_a_question_mark():
     assert case.answer_contains_any == ("?",)
 
 
-
 def test_fix_and_verify_needs_a_command_run_to_pass():
     case = load_case(CASES_ROOT / "smoke" / "fix_and_verify")
     files = {"ratings.py": b"old", "test_ratings.py": b"tests"}

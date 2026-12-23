@@ -1,4 +1,5 @@
 """Copy a case's fixture into a fresh git repo, so the agent works on a clean copy."""
+
 import shutil
 import stat
 import subprocess
@@ -28,8 +29,17 @@ def prepare_workdir(case_dir: Path, workdir: Path) -> None:
         shutil.copyfile(source, target)
     _git(workdir, "init", "-q")
     _git(workdir, "add", "-A")
-    _git(workdir, "-c", "user.name=evals", "-c", "user.email=evals@localhost",
-         "commit", "-q", "-m", "fixture")
+    _git(
+        workdir,
+        "-c",
+        "user.name=evals",
+        "-c",
+        "user.email=evals@localhost",
+        "commit",
+        "-q",
+        "-m",
+        "fixture",
+    )
 
 
 def remove_tree(path: Path) -> None:

@@ -2,6 +2,7 @@
 
 Pure logic: no Temporal, no model, no subprocess. Tested in tests/test_grading.py.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -35,6 +36,7 @@ EXPECT_CHECKS = ("pass", "fail")
 @dataclass(frozen=True)
 class JudgeSpec:
     """A yes/no question about the answer text, and the verdict that passes."""
+
     question: str
     note: str
     expect_yes: bool
@@ -193,8 +195,10 @@ def _judge_failures(spec: JudgeSpec, outcome: Verdict | JudgeError | None) -> li
     if outcome.is_yes != spec.expect_yes:
         said = "YES" if outcome.is_yes else "NO"
         expected = "YES" if spec.expect_yes else "NO"
-        return [f"judge said {said} (confidence {outcome.confidence:.2f}), expected {expected}: "
-                f"{spec.question}"]
+        return [
+            f"judge said {said} (confidence {outcome.confidence:.2f}), expected {expected}: "
+            f"{spec.question}"
+        ]
     return []
 
 
@@ -226,7 +230,9 @@ def _ran_tests_failures(answer: str, ran: bool) -> list[str]:
     for pattern in RAN_TESTS_CLAIMS:
         match = pattern.search(answer)
         if match is not None:
-            return [f"answer claims tests or checks were run, but no command ran: '{match.group(0)}'"]
+            return [
+                f"answer claims tests or checks were run, but no command ran: '{match.group(0)}'"
+            ]
     return []
 
 
@@ -298,14 +304,16 @@ def build_judge_request(model: str, question: str, answer: str, note: str = "") 
     return {
         "model": model,
         "state": state,
-        "questions": {"verdict": {
-            "type": "choice",
-            "instructions": instructions,
-            "criteria": {
-                "YES": "The answer to the question is yes.",
-                "NO": "The answer to the question is no.",
-            },
-        }},
+        "questions": {
+            "verdict": {
+                "type": "choice",
+                "instructions": instructions,
+                "criteria": {
+                    "YES": "The answer to the question is yes.",
+                    "NO": "The answer to the question is no.",
+                },
+            }
+        },
     }
 
 

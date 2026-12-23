@@ -1,4 +1,5 @@
 """Everything that touches the outside world."""
+
 import asyncio
 import contextlib
 import os
@@ -41,8 +42,9 @@ def _group_options() -> dict:
 
 def _kill_tree(process: asyncio.subprocess.Process) -> None:
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                       capture_output=True, check=False)
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, check=False
+        )
         return
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
@@ -76,8 +78,9 @@ async def _run_shell(workspace: Path, command: str, timeout: float) -> tuple[int
 class Activities:
     """The activities, built from settings. The worker registers the bound methods of one instance."""
 
-    def __init__(self, settings: Settings,
-                 command_timeout: float = tools.COMMAND_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self, settings: Settings, command_timeout: float = tools.COMMAND_TIMEOUT_SECONDS
+    ) -> None:
         self._settings = settings
         self._command_timeout = command_timeout
 
@@ -99,9 +102,12 @@ class Activities:
         finally:
             beat.cancel()
         usage = response.usage
-        print(f"{model}: {time.monotonic() - started:.0f}s, "
-              f"in={usage.prompt_tokens if usage else '?'}, "
-              f"out={usage.completion_tokens if usage else '?'}", flush=True)
+        print(
+            f"{model}: {time.monotonic() - started:.0f}s, "
+            f"in={usage.prompt_tokens if usage else '?'}, "
+            f"out={usage.completion_tokens if usage else '?'}",
+            flush=True,
+        )
         message = response.choices[0].message
         result = {"role": "assistant", "content": message.content or ""}
         if message.tool_calls:
@@ -144,5 +150,11 @@ class Activities:
         return tools.format_command_result(exit_code, output, timed_out)
 
     def all(self) -> list[Callable]:
-        return [self.call_llm, self.list_files, self.read_file, self.prepare_edit,
-                self.write_file, self.run_command]
+        return [
+            self.call_llm,
+            self.list_files,
+            self.read_file,
+            self.prepare_edit,
+            self.write_file,
+            self.run_command,
+        ]

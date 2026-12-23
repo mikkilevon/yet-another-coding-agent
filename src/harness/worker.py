@@ -2,6 +2,7 @@
 
 `agent` (harness/cli.py) starts its own worker per run, so it does not need this one.
 """
+
 import asyncio
 
 from temporalio.client import Client

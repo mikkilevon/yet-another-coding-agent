@@ -19,8 +19,9 @@ def agent(tmp_path, monkeypatch):
     folder = tmp_path / "workspace"
     folder.mkdir()
 
-    acts = activities.Activities(Settings(base_url="", api_key="", temporal_address="",
-                                          temporal_namespace=""))
+    acts = activities.Activities(
+        Settings(base_url="", api_key="", temporal_address="", temporal_namespace="")
+    )
 
     async def run_inline(fn, *args):
         return await getattr(acts, fn.__name__)(*args)
@@ -50,7 +51,9 @@ def test_run_tool_reads_file(agent):
     coding_agent, folder = agent
     (folder / "a.txt").write_text("hello", encoding="utf-8")
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", '{"path": "a.txt"}')))
+    output = asyncio.run(
+        coding_agent._run_tool(str(folder), _call("read_file", '{"path": "a.txt"}'))
+    )
 
     assert output == "hello"
 
@@ -58,7 +61,9 @@ def test_run_tool_reads_file(agent):
 def test_run_tool_reports_read_error_as_text(agent):
     coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", '{"path": "nope.txt"}')))
+    output = asyncio.run(
+        coding_agent._run_tool(str(folder), _call("read_file", '{"path": "nope.txt"}'))
+    )
 
     assert output.startswith("ERROR: no file 'nope.txt'")
 
@@ -171,9 +176,15 @@ def test_file_output_that_looks_like_a_command_result_does_not_count_as_ran():
 
 
 def _activity_error() -> ActivityError:
-    return ActivityError("worker stopped", scheduled_event_id=1, started_event_id=2,
-                         identity="test", activity_type="run_command", activity_id="1",
-                         retry_state=None)
+    return ActivityError(
+        "worker stopped",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="test",
+        activity_type="run_command",
+        activity_id="1",
+        retry_state=None,
+    )
 
 
 def test_execute_command_returns_the_command_output(agent, monkeypatch):
@@ -246,12 +257,18 @@ def script(agent, monkeypatch):
     return scripted
 
 
-def _reply(content: str = "", tool_name: str | None = None, arguments: str = "{}",
-           call_id: str = "c1") -> dict:
+def _reply(
+    content: str = "", tool_name: str | None = None, arguments: str = "{}", call_id: str = "c1"
+) -> dict:
     reply = {"role": "assistant", "content": content}
     if tool_name is not None:
-        reply["tool_calls"] = [{"id": call_id, "type": "function",
-                                "function": {"name": tool_name, "arguments": arguments}}]
+        reply["tool_calls"] = [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": tool_name, "arguments": arguments},
+            }
+        ]
     return reply
 
 
@@ -320,8 +337,11 @@ def test_ask_policy_sends_the_rejection_and_reason_to_the_model(agent, script):
 
 def test_always_approves_the_same_command_for_the_rest_of_the_run(agent, script):
     coding_agent, folder = agent
-    script.replies = [_command_reply("pytest -q", call_id="c1"),
-                      _command_reply("pytest -q", call_id="c2"), _reply("done")]
+    script.replies = [
+        _command_reply("pytest -q", call_id="c1"),
+        _command_reply("pytest -q", call_id="c2"),
+        _reply("done"),
+    ]
     script.answers = [("a", "")]
 
     _run(coding_agent, folder)
@@ -332,8 +352,11 @@ def test_always_approves_the_same_command_for_the_rest_of_the_run(agent, script)
 
 def test_always_approval_does_not_cover_a_different_command(agent, script):
     coding_agent, folder = agent
-    script.replies = [_command_reply("pytest -q", call_id="c1"),
-                      _command_reply("pytest -x", call_id="c2"), _reply("done")]
+    script.replies = [
+        _command_reply("pytest -q", call_id="c1"),
+        _command_reply("pytest -x", call_id="c2"),
+        _reply("done"),
+    ]
     script.answers = [("a", ""), ("y", "")]
 
     _run(coding_agent, folder)

@@ -7,8 +7,12 @@ import pytest
 from evals import calibrate, run
 from harness.settings import Settings
 
-SETTINGS = Settings(base_url="http://litellm.test", api_key="test-key",
-                    temporal_address="temporal.test:7233", temporal_namespace="evals")
+SETTINGS = Settings(
+    base_url="http://litellm.test",
+    api_key="test-key",
+    temporal_address="temporal.test:7233",
+    temporal_namespace="evals",
+)
 
 
 @pytest.mark.parametrize("script", [run, calibrate], ids=["run", "calibrate"])

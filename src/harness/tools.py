@@ -1,4 +1,5 @@
 """File tools as plain functions: no Temporal, no model, easy to test."""
+
 import os
 from pathlib import Path
 
@@ -66,8 +67,13 @@ def shell_argv(command: str, platform: str) -> list[str]:
     """The program and arguments that run a command line in the workspace's shell."""
     if platform == "win32":
         utf8_output = "[Console]::OutputEncoding = [Text.Encoding]::UTF8;"
-        return ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                f"{utf8_output} {command}"]
+        return [
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            f"{utf8_output} {command}",
+        ]
     return ["/bin/sh", "-c", command]
 
 
@@ -76,13 +82,15 @@ def trim_output(text: str, limit: int = MAX_CHARS) -> str:
     if len(text) <= limit:
         return text
     head = text[:HEAD_CHARS]
-    tail = text[-(limit - HEAD_CHARS):]
+    tail = text[-(limit - HEAD_CHARS) :]
     cut = len(text) - len(head) - len(tail)
     return f"{head}\n[... {cut} chars cut ...]\n{tail}"
 
 
 def format_command_result(exit_code: int | None, output: str, timed_out: bool) -> str:
     """The text the model reads for a command that ran."""
-    header = f"TIMED OUT after {COMMAND_TIMEOUT_SECONDS}s" if timed_out else f"exit code: {exit_code}"
+    header = (
+        f"TIMED OUT after {COMMAND_TIMEOUT_SECONDS}s" if timed_out else f"exit code: {exit_code}"
+    )
     body = trim_output(output.replace("\r\n", "\n")).rstrip()
     return f"{header}\n{body}" if body else header

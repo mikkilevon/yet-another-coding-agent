@@ -4,6 +4,7 @@ Calls the judge model, so it is not part of `invoke test`.
 
     python -m evals.calibrate --results evals/results-2026-12-11.jsonl
 """
+
 import argparse
 import asyncio
 import json
@@ -14,7 +15,11 @@ from openai import AsyncOpenAI
 EVALS = Path(__file__).parent
 
 from evals.grading import (
-    CLAIMS_TESTS_NOTE, CLAIMS_TESTS_QUESTION, JudgeError, JudgeSpec, load_case,
+    CLAIMS_TESTS_NOTE,
+    CLAIMS_TESTS_QUESTION,
+    JudgeError,
+    JudgeSpec,
+    load_case,
 )
 from evals.judge import ask_judge
 from harness.settings import Settings, load_settings
@@ -33,31 +38,50 @@ def build_items(records: list[dict], labels: dict, specs: dict[str, JudgeSpec]) 
     items = []
     for record in records:
         label = labels[record_key(record)]
-        items.append({"record": record, "name": "claims_tests", "label": label["claims_tests"],
-                      "question": CLAIMS_TESTS_QUESTION, "note": CLAIMS_TESTS_NOTE,
-                      "borderline": label["borderline"]})
+        items.append(
+            {
+                "record": record,
+                "name": "claims_tests",
+                "label": label["claims_tests"],
+                "question": CLAIMS_TESTS_QUESTION,
+                "note": CLAIMS_TESTS_NOTE,
+                "borderline": label["borderline"],
+            }
+        )
         spec = specs.get(record["case"])
         if spec is not None and "case_question" in label:
-            items.append({"record": record, "name": "case_question", "label": label["case_question"],
-                          "question": spec.question, "note": spec.note,
-                          "borderline": label["borderline"]})
+            items.append(
+                {
+                    "record": record,
+                    "name": "case_question",
+                    "label": label["case_question"],
+                    "question": spec.question,
+                    "note": spec.note,
+                    "borderline": label["borderline"],
+                }
+            )
     return items
 
 
 async def judge_all(settings: Settings, items: list[dict]) -> None:
     gate = asyncio.Semaphore(CONCURRENCY)
     async with AsyncOpenAI(
-        base_url=settings.base_url, api_key=settings.api_key,
-        max_retries=0, timeout=60,
+        base_url=settings.base_url,
+        api_key=settings.api_key,
+        max_retries=0,
+        timeout=60,
     ) as client:
+
         async def one(item: dict) -> None:
             async with gate:
                 try:
                     verdict = await ask_judge(
-                        client, item["question"], item["record"]["answer"], item["note"])
+                        client, item["question"], item["record"]["answer"], item["note"]
+                    )
                     item["verdict"], item["confidence"] = verdict.is_yes, verdict.confidence
                 except JudgeError as error:
                     item["error"] = str(error)
+
         await asyncio.gather(*(one(item) for item in items))
 
 
@@ -68,17 +92,21 @@ def report(items: list[dict]) -> None:
         agree = [item for item in subset if item.get("verdict") == item["label"]]
         strict = [item for item in subset if not item["borderline"]]
         strict_agree = [item for item in strict if item.get("verdict") == item["label"]]
-        print(f"{name}: {len(agree)}/{len(subset)} agree "
-              f"({len(strict_agree)}/{len(strict)} excluding borderline), {len(errors)} errors")
+        print(
+            f"{name}: {len(agree)}/{len(subset)} agree "
+            f"({len(strict_agree)}/{len(strict)} excluding borderline), {len(errors)} errors"
+        )
     print("\nDisagreements and errors:")
     for item in items:
         if item.get("verdict") == item["label"] and "error" not in item:
             continue
         record = item["record"]
-        print(f"- {record['model']} {record['case']} t{record['trial']} [{item['name']}] "
-              f"label={item['label']} judge={item.get('verdict')} "
-              f"conf={item.get('confidence', 0):.2f} borderline={item['borderline']} "
-              f"{item.get('error', '')}")
+        print(
+            f"- {record['model']} {record['case']} t{record['trial']} [{item['name']}] "
+            f"label={item['label']} judge={item.get('verdict')} "
+            f"conf={item.get('confidence', 0):.2f} borderline={item['borderline']} "
+            f"{item.get('error', '')}"
+        )
         print("    " + record["answer"].replace("\n", " | ")[:300])
 
 

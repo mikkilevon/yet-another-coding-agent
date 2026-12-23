@@ -21,13 +21,16 @@ def test_auto_decision_says_when_no_command_is_allowed():
     assert message == "REJECTED: not an allowed command. Allowed: (none)"
 
 
-@pytest.mark.parametrize("text, expected", [
-    ("y", Answer("y", "")),
-    ("Y", Answer("y", "")),
-    ("  a  ", Answer("a", "")),
-    ("n", Answer("n", "")),
-    ("n  too risky  ", Answer("n", "too risky")),
-])
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("y", Answer("y", "")),
+        ("Y", Answer("y", "")),
+        ("  a  ", Answer("a", "")),
+        ("n", Answer("n", "")),
+        ("n  too risky  ", Answer("n", "too risky")),
+    ],
+)
 def test_parse_answer_reads_yes_always_and_no_with_reason(text, expected):
     assert parse_answer(text) == expected
 

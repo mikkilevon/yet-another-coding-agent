@@ -18,7 +18,10 @@ def test_prepare_workdir_copies_fixture_without_case_json_and_commits_it(tmp_pat
     assert not (workdir / "case.json").exists()
     status = subprocess.run(
         ["git", "-C", str(workdir), "status", "--porcelain"],
-        capture_output=True, text=True, encoding="utf-8", check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
     ).stdout
     assert status == ""
 

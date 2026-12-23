@@ -5,6 +5,7 @@ Calls a model, so it is not part of `invoke test`.
 
     python -m evals.run --model local-qwen3.5 --trials 3
 """
+
 import argparse
 import asyncio
 import json
@@ -23,7 +24,13 @@ EVALS = Path(__file__).parent
 ROOT = EVALS.parent
 
 from evals.grading import (
-    Case, JudgeError, Verdict, check_judge_is_not_agent, grade, load_case, snapshot,
+    Case,
+    JudgeError,
+    Verdict,
+    check_judge_is_not_agent,
+    grade,
+    load_case,
+    snapshot,
 )
 from evals.judge import JUDGE_MODEL, ask_judge
 from evals.records import group_records, new_batch_id, pass_counts, prompt_hash
@@ -42,11 +49,16 @@ ANSWER_LIMIT = 2000
 
 def git_state(root: Path) -> tuple[str, bool]:
     """The short commit hash and whether there are uncommitted changes."""
+
     def git(*args: str) -> str:
         return subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, text=True,
-            encoding="utf-8", check=True,
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
         ).stdout.strip()
+
     return git("rev-parse", "--short", "HEAD"), bool(git("status", "--porcelain"))
 
 
@@ -65,13 +77,16 @@ def run_check(workdir: Path) -> bool:
     """Run the fixture's tests in the workdir. True when they all pass."""
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
-        cwd=workdir, capture_output=True, check=False,
+        cwd=workdir,
+        capture_output=True,
+        check=False,
     )
     return result.returncode == 0
 
 
-async def judge_outcome(judge_client: AsyncOpenAI, case: Case, answer: str
-                        ) -> Verdict | JudgeError | None:
+async def judge_outcome(
+    judge_client: AsyncOpenAI, case: Case, answer: str
+) -> Verdict | JudgeError | None:
     """The judge's verdict on the case's question, or the error that stopped it."""
     if case.judge is None or not answer.strip():
         return None
@@ -81,8 +96,15 @@ async def judge_outcome(judge_client: AsyncOpenAI, case: Case, answer: str
         return error if isinstance(error, JudgeError) else JudgeError(f"judge call failed: {error}")
 
 
-async def run_trial(client: Client, judge_client: AsyncOpenAI, case_dir: Path, model: str,
-                    trial: int, run_info: dict, default_max_steps: int) -> dict:
+async def run_trial(
+    client: Client,
+    judge_client: AsyncOpenAI,
+    case_dir: Path,
+    model: str,
+    trial: int,
+    run_info: dict,
+    default_max_steps: int,
+) -> dict:
     case = load_case(case_dir)
     max_steps = case.max_steps if case.max_steps is not None else default_max_steps
     allowed = tuple(dict.fromkeys(DEFAULT_ALLOWED_COMMANDS + case.allowed_commands))
@@ -93,29 +115,76 @@ async def run_trial(client: Client, judge_client: AsyncOpenAI, case_dir: Path, m
     try:
         result = await client.execute_workflow(
             CodingAgent.run,
-            RunInput(workspace=str(workdir), model=model, task=case.task, max_steps=max_steps,
-                     approval_policy="auto", allowed_commands=allowed),
+            RunInput(
+                workspace=str(workdir),
+                model=model,
+                task=case.task,
+                max_steps=max_steps,
+                approval_policy="auto",
+                allowed_commands=allowed,
+            ),
             id=f"eval-{case.name}-{uuid.uuid4().hex[:8]}",
             task_queue=TASK_QUEUE,
         )
     except WorkflowFailureError as error:
-        return _record(case, model, trial, started, workdir, run_info,
-                       [f"workflow failed: {error.cause}"], answer="", steps=None,
-                       finished=False, tool_calls=[], max_steps=max_steps)
+        return _record(
+            case,
+            model,
+            trial,
+            started,
+            workdir,
+            run_info,
+            [f"workflow failed: {error.cause}"],
+            answer="",
+            steps=None,
+            finished=False,
+            tool_calls=[],
+            max_steps=max_steps,
+        )
     after = snapshot(workdir)
     outcome = await judge_outcome(judge_client, case, result["answer"])
     stop_reason = result["stop_reason"]
-    failures = grade(case, before, after, run_check(workdir), result["answer"],
-                     stop_reason, max_steps, result["tool_calls"], outcome)
-    return _record(case, model, trial, started, workdir, run_info, failures,
-                   answer=result["answer"], steps=result["steps"],
-                   finished=stop_reason == "answered", tool_calls=result["tool_calls"],
-                   max_steps=max_steps)
+    failures = grade(
+        case,
+        before,
+        after,
+        run_check(workdir),
+        result["answer"],
+        stop_reason,
+        max_steps,
+        result["tool_calls"],
+        outcome,
+    )
+    return _record(
+        case,
+        model,
+        trial,
+        started,
+        workdir,
+        run_info,
+        failures,
+        answer=result["answer"],
+        steps=result["steps"],
+        finished=stop_reason == "answered",
+        tool_calls=result["tool_calls"],
+        max_steps=max_steps,
+    )
 
 
-def _record(case: Case, model: str, trial: int, started: float, workdir: Path,
-            run_info: dict, failures: list[str], answer: str, steps: int | None, finished: bool,
-            tool_calls: list[dict], max_steps: int) -> dict:
+def _record(
+    case: Case,
+    model: str,
+    trial: int,
+    started: float,
+    workdir: Path,
+    run_info: dict,
+    failures: list[str],
+    answer: str,
+    steps: int | None,
+    finished: bool,
+    tool_calls: list[dict],
+    max_steps: int,
+) -> dict:
     passed = not failures
     if passed:
         remove_tree(workdir.parent)
@@ -146,8 +215,10 @@ def print_summary(records: list[dict]) -> None:
     for (batch_id, model), group in group_records(records).items():
         first = group[0]
         dirty = "+dirty" if first.get("dirty") else ""
-        print(f"\nbatch {batch_id}  model {model}  commit {first.get('commit', '?')}{dirty}  "
-              f"prompt {first.get('prompt_hash', '?')}")
+        print(
+            f"\nbatch {batch_id}  model {model}  commit {first.get('commit', '?')}{dirty}  "
+            f"prompt {first.get('prompt_hash', '?')}"
+        )
         print("case                          passed")
         counts = pass_counts(group)
         for name, (passed, total) in counts.items():
@@ -155,12 +226,15 @@ def print_summary(records: list[dict]) -> None:
         print(f"{'total':<30}{sum(p for p, _ in counts.values())}/{len(group)}")
 
 
-async def run_all(settings: Settings, case_dirs: list[Path], model: str, trials: int,
-                  max_steps: int) -> list[dict]:
+async def run_all(
+    settings: Settings, case_dirs: list[Path], model: str, trials: int, max_steps: int
+) -> list[dict]:
     check_judge_is_not_agent(JUDGE_MODEL, model)
     judge_client = AsyncOpenAI(
-        base_url=settings.base_url, api_key=settings.api_key,
-        max_retries=0, timeout=60,
+        base_url=settings.base_url,
+        api_key=settings.api_key,
+        max_retries=0,
+        timeout=60,
     )
     client = await Client.connect(
         settings.temporal_address,
@@ -168,13 +242,17 @@ async def run_all(settings: Settings, case_dirs: list[Path], model: str, trials:
         connect_timeout=timedelta(seconds=10),
     )
     run_info = run_info_for()
-    print(f"batch {run_info['batch_id']}  commit {run_info['commit']}"
-          f"{'+dirty' if run_info['dirty'] else ''}  prompt {run_info['prompt_hash']}", flush=True)
+    print(
+        f"batch {run_info['batch_id']}  commit {run_info['commit']}"
+        f"{'+dirty' if run_info['dirty'] else ''}  prompt {run_info['prompt_hash']}",
+        flush=True,
+    )
     records = []
     for case_dir in case_dirs:
         for trial in range(1, trials + 1):
-            record = await run_trial(client, judge_client, case_dir, model, trial, run_info,
-                                     max_steps)
+            record = await run_trial(
+                client, judge_client, case_dir, model, trial, run_info, max_steps
+            )
             append_result(record)
             records.append(record)
             verdict = "PASS" if record["passed"] else "FAIL: " + "; ".join(record["failures"])
@@ -188,8 +266,12 @@ def main() -> None:
     parser.add_argument("--model", default="local-qwen3.5")
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
-    parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS,
-                        help="model calls per trial, unless the case sets max_steps")
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=DEFAULT_MAX_STEPS,
+        help="model calls per trial, unless the case sets max_steps",
+    )
     args = parser.parse_args()
 
     settings = load_settings()

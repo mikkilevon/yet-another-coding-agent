@@ -1,4 +1,5 @@
 """The agent loop. Decisions only: no files, network or clock."""
+
 import json
 from dataclasses import dataclass
 from datetime import timedelta
@@ -24,6 +25,7 @@ NOT_FINISHED_TEXT = (
 @dataclass(frozen=True)
 class RunInput:
     """Everything one run needs. max_steps None means no limit."""
+
     workspace: str
     model: str
     task: str
@@ -39,6 +41,7 @@ ANSWERS = ("y", "n", "a")
 @dataclass(frozen=True)
 class PendingCommand:
     """A command waiting for the user's answer at the approval prompt."""
+
     call_id: str
     command: str
     reason: str
@@ -69,8 +72,10 @@ def tool_call_record(function: dict, output: str) -> dict:
 
 async def _file_activity(fn, *args):
     return await workflow.execute_activity(
-        fn, args=list(args),
-        start_to_close_timeout=timedelta(seconds=30), retry_policy=RETRY,
+        fn,
+        args=list(args),
+        start_to_close_timeout=timedelta(seconds=30),
+        retry_policy=RETRY,
     )
 
 
@@ -105,17 +110,19 @@ class CodingAgent:
             messages.append(reply)
             if not reply.get("tool_calls"):
                 return {
-                    "stop_reason": "answered", "steps": step, "answer": reply["content"],
+                    "stop_reason": "answered",
+                    "steps": step,
+                    "answer": reply["content"],
                     "tool_calls": tool_calls,
                 }
             for call in reply["tool_calls"]:
                 output = await self._run_tool(run_input.workspace, call)
                 tool_calls.append(tool_call_record(call["function"], output))
-                messages.append(
-                    {"role": "tool", "tool_call_id": call["id"], "content": output}
-                )
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": output})
         return {
-            "stop_reason": "step_limit", "steps": step, "answer": "step limit reached",
+            "stop_reason": "step_limit",
+            "steps": step,
+            "answer": "step limit reached",
             "tool_calls": tool_calls,
         }
 
@@ -185,15 +192,23 @@ class CodingAgent:
             if name == "list_files":
                 return await _file_activity(activities.Activities.list_files, workspace)
             if name == "read_file":
-                return await _file_activity(activities.Activities.read_file, workspace, args["path"])
+                return await _file_activity(
+                    activities.Activities.read_file, workspace, args["path"]
+                )
             if name == "edit_file":
                 path = args["path"]
                 plan = await _file_activity(
-                    activities.Activities.prepare_edit, workspace, path, args["old_text"], args["new_text"]
+                    activities.Activities.prepare_edit,
+                    workspace,
+                    path,
+                    args["old_text"],
+                    args["new_text"],
                 )
                 if "error" in plan:
                     return plan["error"]
-                return await _file_activity(activities.Activities.write_file, workspace, path, plan["content"])
+                return await _file_activity(
+                    activities.Activities.write_file, workspace, path, plan["content"]
+                )
             return f"ERROR: unknown tool '{name}'"
         except (ValueError, KeyError) as error:
             return f"ERROR: invalid tool call: {error!r}"

@@ -1,4 +1,5 @@
 """Pure helpers for result records: batch ids, prompt hashes and the summary grouping."""
+
 import hashlib
 import json
 import uuid

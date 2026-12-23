@@ -10,8 +10,12 @@ from harness.settings import Settings
 
 
 def _settings() -> Settings:
-    return Settings(base_url="http://litellm.test", api_key="test-key",
-                    temporal_address="localhost:7233", temporal_namespace="default")
+    return Settings(
+        base_url="http://litellm.test",
+        api_key="test-key",
+        temporal_address="localhost:7233",
+        temporal_namespace="default",
+    )
 
 
 @pytest.fixture
@@ -90,8 +94,7 @@ def test_run_command_returns_exit_code_and_output(run_folder, acts, no_heartbeat
 
 
 def test_run_command_merges_stderr_into_the_output(run_folder, acts, no_heartbeat):
-    command = ("[Console]::Error.WriteLine('oops')" if sys.platform == "win32"
-               else "echo oops 1>&2")
+    command = "[Console]::Error.WriteLine('oops')" if sys.platform == "win32" else "echo oops 1>&2"
 
     result = asyncio.run(acts.run_command(str(run_folder), command))
 
@@ -115,8 +118,11 @@ def test_run_command_runs_in_the_workspace(run_folder, acts, no_heartbeat):
 
 
 def test_run_command_trims_long_output_to_head_and_tail(run_folder, acts, no_heartbeat):
-    command = ("Write-Output ('x' * 5000)" if sys.platform == "win32"
-               else "head -c 5000 /dev/zero | tr '\\0' x")
+    command = (
+        "Write-Output ('x' * 5000)"
+        if sys.platform == "win32"
+        else "head -c 5000 /dev/zero | tr '\\0' x"
+    )
 
     result = asyncio.run(acts.run_command(str(run_folder), command))
 
@@ -128,9 +134,11 @@ def test_run_command_timeout_kills_the_child_processes_too(run_folder, no_heartb
     """The grandchild would write a flag file after 2 s. The kill must stop it first."""
     flag = run_folder / "flag.txt"  # the command runs in run_folder, so the relative path matches
     if sys.platform == "win32":
-        command = ("Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command',"
-                   "'Start-Sleep -Seconds 2; Set-Content -Path flag.txt -Value x'; "
-                   "Start-Sleep -Seconds 30")
+        command = (
+            "Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command',"
+            "'Start-Sleep -Seconds 2; Set-Content -Path flag.txt -Value x'; "
+            "Start-Sleep -Seconds 30"
+        )
     else:
         command = "(sleep 2; echo x > flag.txt) & sleep 30"
     short = activities.Activities(_settings(), command_timeout=1)
@@ -204,7 +212,9 @@ def llm(monkeypatch):
 def test_call_llm_returns_plain_assistant_message(llm, capsys):
     llm["reply"] = _reply(content="done")
 
-    result = asyncio.run(_activities().call_llm("local-qwen3.5", [{"role": "user", "content": "hi"}]))
+    result = asyncio.run(
+        _activities().call_llm("local-qwen3.5", [{"role": "user", "content": "hi"}])
+    )
 
     assert result == {"role": "assistant", "content": "done"}
     assert "tool_calls" not in result
@@ -212,7 +222,9 @@ def test_call_llm_returns_plain_assistant_message(llm, capsys):
 
 
 def test_call_llm_returns_tool_calls_as_dicts(llm):
-    call = _FakeToolCall({"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}})
+    call = _FakeToolCall(
+        {"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}}
+    )
     llm["reply"] = _reply(tool_calls=[call])
 
     result = asyncio.run(_activities().call_llm("m", []))

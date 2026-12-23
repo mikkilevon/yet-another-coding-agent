@@ -3,6 +3,7 @@
 The CLI starts its own Temporal worker for the run, so commands run here, in this folder and
 with this shell's environment. See docs/adr/0002-worker-runs-inside-the-cli.md.
 """
+
 import argparse
 import asyncio
 import hashlib
@@ -13,7 +14,12 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
 
-from temporalio.client import Client, WorkflowExecutionStatus, WorkflowHandle, WorkflowUpdateFailedError
+from temporalio.client import (
+    Client,
+    WorkflowExecutionStatus,
+    WorkflowHandle,
+    WorkflowUpdateFailedError,
+)
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
@@ -34,8 +40,13 @@ class RunCancelled(Exception):
 
 
 def git(folder: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(folder), *args], check=True,
-                          capture_output=True, text=True, encoding="utf-8").stdout
+    return subprocess.run(
+        ["git", "-C", str(folder), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    ).stdout
 
 
 def check_workspace(workspace: Path) -> None:
@@ -73,7 +84,10 @@ async def read_line(prompt: str) -> str:
     def read() -> None:
         try:
             line = input(prompt)
-        except (EOFError, KeyboardInterrupt):  # raised as EOFError: a KeyboardInterrupt cannot end a task
+        except (
+            EOFError,
+            KeyboardInterrupt,
+        ):  # raised as EOFError: a KeyboardInterrupt cannot end a task
             loop.call_soon_threadsafe(resolve, None, EOFError())
         else:
             loop.call_soon_threadsafe(resolve, line, None)
@@ -99,15 +113,14 @@ def ask_yes_no(prompt: str) -> bool:
         print("Answer y or n.")
 
 
-async def _answer(handle: WorkflowHandle, pending: PendingCommand, read: ReadLine,
-                  workspace: Path) -> None:
+async def _answer(
+    handle: WorkflowHandle, pending: PendingCommand, read: ReadLine, workspace: Path
+) -> None:
     try:
         answer = await ask_user(read, pending, workspace)
     except (EOFError, asyncio.CancelledError) as error:
         with suppress(WorkflowUpdateFailedError):
-            await handle.execute_update(
-                CodingAgent.answer_command, args=[pending.call_id, "n", ""]
-            )
+            await handle.execute_update(CodingAgent.answer_command, args=[pending.call_id, "n", ""])
         await handle.cancel()
         raise RunCancelled from error
     await handle.execute_update(
@@ -140,8 +153,9 @@ async def find_running(client: Client, workflow_id: str) -> WorkflowHandle | Non
     return handle if description.status == WorkflowExecutionStatus.RUNNING else None
 
 
-async def start_run(client: Client, workspace: Path, workflow_id: str, model: str,
-                    task: str) -> WorkflowHandle:
+async def start_run(
+    client: Client, workspace: Path, workflow_id: str, model: str, task: str
+) -> WorkflowHandle:
     try:
         return await client.start_workflow(
             CodingAgent.run,
@@ -167,8 +181,10 @@ async def run_cli() -> None:
     handle = await find_running(client, workflow_id)
     if handle is not None:
         if not ask_yes_no("Resume the unfinished run in this folder? [y/n] "):
-            sys.exit(f"Run {workflow_id} is still open. To end it: "
-                     f"temporal workflow terminate --workflow-id {workflow_id}")
+            sys.exit(
+                f"Run {workflow_id} is still open. To end it: "
+                f"temporal workflow terminate --workflow-id {workflow_id}"
+            )
     else:
         check_workspace(workspace)
         handle = await start_run(client, workspace, workflow_id, args.model, args.task)

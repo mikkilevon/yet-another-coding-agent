@@ -1,4 +1,5 @@
 """Approval of commands: the automatic decision and the reading of the user's answer. Pure logic."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,6 +8,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class Answer:
     """decision is "y" (run once), "n" (reject) or "a" (run, and approve this exact command for the run)."""
+
     decision: str
     reason: str = ""
 
