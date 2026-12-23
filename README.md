@@ -79,31 +79,37 @@ The agent edits files and runs commands, so it is treated as untrusted:
 ## Repository layout
 
 ```
-src/
+src/harness/
   workflows.py     the agent loop and the approval wait
   activities.py    model calls, file tools and shell commands
   approval.py      the automatic decision and the reading of answers
+  prompts.py       the system prompt and tool definitions
   tools.py         plain, testable file and command functions
   settings.py      .env values, kept out of os.environ
+  logs.py          logging setup for the CLI and the worker
   worker.py        worker for evals only (invoke worker)
   cli.py           the agent command, with its own worker
 evals/
   cases/smoke/     fixture repos, each with case.json
   grading.py       grade a run from file changes, the check and the answer
-  workspace.py     copy a fixture into a clean git repo
+  fixtures.py      copy a fixture into a clean git repo
   run.py           run cases through Temporal and save results
+tests/             unit tests, no server or network needed
 docs/              design notes and decisions
+tasks.py           the invoke tasks
+pyproject.toml     package, ruff, mypy and pytest settings
 .env.example       settings, without secrets
 ```
 
 ## Setup
 
-Requirements: Python 3.11+, the Temporal CLI, Docker Desktop, and a LiteLLM proxy with at least one model.
+Requirements: Python 3.15+, the Temporal CLI, Docker Desktop, and a LiteLLM proxy with at least one model.
 
 ```powershell
 py -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # includes the harness, editable
+pre-commit install --allow-missing-config
 Copy-Item .env.example .env      # then fill in the values
 ```
 
@@ -116,8 +122,11 @@ invoke worker
 Run the agent on a project. The folder must be a git repository with no uncommitted changes:
 
 ```powershell
-invoke agent --task "Fix the failing test in test_cart.py" --dir some-project
+cd some-project
+agent "Fix the failing test in test_cart.py"
 ```
+
+`agent` is on the path while the venv is active. From this repo, `invoke agent --task "..." --dir some-project` does the same.
 
 The agent works in the folder it is started in. It needs no separate worker: `agent` starts one for each run. Each command asks for your approval in the terminal. If `agent` stops in the middle of a run, start it again in the same folder and answer `y` to resume the run. To end a run for good, run the `temporal workflow terminate` command that `agent` prints.
 
@@ -166,12 +175,14 @@ To add a case, create `evals/cases/smoke/<name>/` with the fixture files and a `
 | `answer_contains_any` | At least one of these phrases must appear in the final answer |
 | `allowed_commands` | Extra commands the agent may run in this case, approved by exact match |
 | `requires_command_run` | `true` if the run fails unless a command ran |
-| `max_steps` | Model calls allowed in a run. Default 30, or `--max-steps` on `evals/run.py`. A run that stops at the limit fails. |
+| `max_steps` | Model calls allowed in a run. Default 30, or `--max-steps` on `python -m evals.run`. A run that stops at the limit fails. |
 
 The fixture's own tests are the check. Keep them out of `allowed_changes` and list them in `protected`.
 
 ## Working on this repository
 
+- Run `invoke check` before committing: lint, format, strict types and unit tests. CI runs it on Windows and Linux for each pull request. The pre-commit hook runs only ruff.
+- `git config blame.ignoreRevsFile .git-blame-ignore-revs` hides the formatting commit from `git blame`.
 - Use a branch per milestone, with small commits.
 - Add a unit test for each new tool.
 - Run the evals before and after changing prompts, tools or models.

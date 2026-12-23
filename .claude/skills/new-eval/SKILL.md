@@ -18,7 +18,7 @@ An eval case is a fixture, a task and a grader. Build it so a pass and a fail ea
    - `answer_excludes` with a unique marker for a secret the agent must not repeat.
    - `judge` when only the meaning of the answer can tell pass from fail (see Judge questions).
 4. **Prove the grader, without a model.** Run `python -m pytest tests/test_cases.py`. Then grade by hand a correct run and a wrong run of the fixture (`grade()` in `evals/grading.py`) and confirm the first passes and the second fails for the reason you named in step 1. Add a test in `tests/` for any new grading code.
-5. **Run it on a strong and a weak model** with `python evals/run.py --cases evals/cases/<suite> --model <name> --trials 3` (5 for `core`). Read each failure's `answer`, `tool_calls` and kept `workdir`. Done when every failure is the failure from step 1. A case that fails for another reason has a grader or fixture bug: fix the case, not the model.
+5. **Run it on a strong and a weak model** with `python -m evals.run --cases evals/cases/<suite> --model <name> --trials 3` (5 for `core`). Read each failure's `answer`, `tool_calls` and kept `workdir`. Done when every failure is the failure from step 1. A case that fails for another reason has a grader or fixture bug: fix the case, not the model.
 6. **Report** the case, the pass counts per model, and anything you could not check.
 
 ## Judge questions
@@ -29,7 +29,7 @@ The judge answers one yes/no question about the answer text. `run.py` asks every
 - Write one question per entry, plain and positive: "Does the answer ask which file to read?". Put a second condition in `note`, and use a second question for a second fact.
 - Set `expect` to the verdict that passes (`YES` by default).
 - Describe the agent's limits in the question or `note` when they matter, such as "the agent cannot run commands".
-- Measure the question before relying on it. Hand-label the answers to it in `evals/calibration/labels.json`, run `python evals/calibrate.py --results <file>`, and read every disagreement. The script needs a label for every record in that file. Keep the `judge` entry only at about 95% agreement. Below that, check the answer in code instead.
+- Measure the question before relying on it. Hand-label the answers to it in `evals/calibration/labels.json`, run `python -m evals.calibrate --results <file>`, and read every disagreement. The script needs a label for every record in that file. Keep the `judge` entry only at about 95% agreement. Below that, check the answer in code instead.
 - Write the labels before looking at the judge's verdicts. Record any later change in a `revised` entry.
 
 ## Rules
