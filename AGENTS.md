@@ -73,3 +73,17 @@ Applies to answers, code comments, commit messages and docs.
 - Report results in one or two sentences: what changed, what was verified, what was not verified.
 - Keep docs in `docs/` to decisions and surprises. Record the decision and the reason in a few lines, not a narrative of the work.
 - Write comments only for a non-obvious why. Do not restate what the code says.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in this repo's GitHub Issues, through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `CONTEXT.md` and `docs/adr/`. See `docs/agents/domain.md`.
