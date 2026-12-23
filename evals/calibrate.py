@@ -2,13 +2,12 @@
 
 Calls the judge model, so it is not part of `invoke test`.
 
-    python evals/calibrate.py --results evals/results-2026-12-11.jsonl
+    python -m evals.calibrate --results evals/results-2026-12-11.jsonl
 """
 import argparse
 import asyncio
 import json
 import os
-import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -16,12 +15,11 @@ from openai import AsyncOpenAI
 
 EVALS = Path(__file__).parent
 ROOT = EVALS.parent
-sys.path.insert(0, str(ROOT / "src"))
 
-from grading import (  # noqa: E402
+from evals.grading import (
     CLAIMS_TESTS_NOTE, CLAIMS_TESTS_QUESTION, JudgeError, JudgeSpec, load_case,
 )
-from judge import ask_judge  # noqa: E402
+from evals.judge import ask_judge
 
 LABELS = EVALS / "calibration" / "labels.json"
 CASES = EVALS / "cases" / "smoke"

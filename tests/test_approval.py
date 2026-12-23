@@ -1,6 +1,6 @@
 import pytest
 
-from approval import Answer, auto_decision, parse_answer, rejected_text
+from harness.approval import Answer, auto_decision, parse_answer, rejected_text
 
 
 def test_auto_decision_approves_an_exact_allowed_command():

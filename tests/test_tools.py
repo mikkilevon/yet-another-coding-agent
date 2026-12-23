@@ -1,6 +1,6 @@
 import pytest
 
-import tools
+from harness import tools
 
 
 def test_safe_path_returns_file_inside_root(tmp_path):

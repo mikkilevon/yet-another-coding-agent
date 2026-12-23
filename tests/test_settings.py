@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from settings import load_settings, settings_from
+from harness.settings import load_settings, settings_from
 
 
 def _litellm(**overrides: str) -> dict[str, str]:

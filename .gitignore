@@ -4,3 +4,4 @@ temporal.db
 *.pyc
 evals/results*.jsonl
 evals/work/
+*.egg-info/

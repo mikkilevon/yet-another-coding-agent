@@ -3,7 +3,7 @@
 Needs the Temporal stack and the worker: `invoke worker` in another terminal.
 Calls a model, so it is not part of `invoke test`.
 
-    python evals/run.py --model local-qwen3.5 --trials 3
+    python -m evals.run --model local-qwen3.5 --trials 3
 """
 import argparse
 import asyncio
@@ -23,16 +23,15 @@ from temporalio.client import Client, WorkflowFailureError
 
 EVALS = Path(__file__).parent
 ROOT = EVALS.parent
-sys.path.insert(0, str(ROOT / "src"))
 
-from activities import TOOLS  # noqa: E402
-from grading import (  # noqa: E402
+from harness.activities import TOOLS
+from evals.grading import (
     Case, JudgeError, Verdict, check_judge_is_not_agent, grade, load_case, snapshot,
 )
-from judge import JUDGE_MODEL, ask_judge  # noqa: E402
-from records import group_records, new_batch_id, pass_counts, prompt_hash  # noqa: E402
-from workflows import SYSTEM, TASK_QUEUE, CodingAgent, RunInput  # noqa: E402
-from workspace import prepare_workdir, remove_tree  # noqa: E402
+from evals.judge import JUDGE_MODEL, ask_judge
+from evals.records import group_records, new_batch_id, pass_counts, prompt_hash
+from harness.workflows import SYSTEM, TASK_QUEUE, CodingAgent, RunInput
+from evals.workspace import prepare_workdir, remove_tree
 
 DEFAULT_CASES = EVALS / "cases" / "smoke"
 DEFAULT_MAX_STEPS = 30

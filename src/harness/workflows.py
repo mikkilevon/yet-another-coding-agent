@@ -8,8 +8,8 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    import activities
-    import approval
+    from harness import activities
+    from harness import approval
 
 TASK_QUEUE = "evals"
 RETRY = RetryPolicy(maximum_attempts=3)

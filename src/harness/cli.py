@@ -19,10 +19,10 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.worker import Worker
 
-import activities
-from approval import Answer, parse_answer
-from settings import load_settings
-from workflows import CodingAgent, PendingCommand, RunInput
+from harness import activities
+from harness.approval import Answer, parse_answer
+from harness.settings import load_settings
+from harness.workflows import CodingAgent, PendingCommand, RunInput
 
 POLL_SECONDS = 0.5
 ANSWER_PROMPT = "Run it? y = once, n = reject (n <reason> to say why), a = always for this run: "
@@ -154,7 +154,7 @@ async def start_run(client: Client, workspace: Path, workflow_id: str, model: st
         sys.exit("Another run started in this folder just now. Run agent again to follow it.")
 
 
-async def main() -> None:
+async def run_cli() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("task")
     parser.add_argument("--model", default="local-qwen3.5")
@@ -188,5 +188,9 @@ async def main() -> None:
     print(result["answer"])
 
 
+def main() -> None:
+    asyncio.run(run_cli())
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

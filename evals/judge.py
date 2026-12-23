@@ -7,7 +7,7 @@ import logging
 
 from openai import AsyncOpenAI
 
-from grading import Verdict, build_judge_request, parse_judge_reply, systemone_path
+from evals.grading import Verdict, build_judge_request, parse_judge_reply, systemone_path
 
 JUDGE_MODEL = "tev1"
 logger = logging.getLogger(__name__)

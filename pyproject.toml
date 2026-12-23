@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yet-another-coding-harness"
+version = "0.1.0"
+description = "A coding agent built to learn how agents work"
+readme = "README.md"
+requires-python = ">=3.15"
+# Direct dependencies only. The pinned versions are in requirements.txt.
+dependencies = ["openai", "python-dotenv", "temporalio"]
+
+[project.scripts]
+agent = "harness.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]  # for the evals package, which is not installed

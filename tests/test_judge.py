@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-import judge
-from grading import JudgeError, Verdict
+from evals import judge
+from evals.grading import JudgeError, Verdict
 
 
 class _FakeClient:

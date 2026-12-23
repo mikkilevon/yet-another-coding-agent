@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from grading import (
+from evals.grading import (
     Case, JudgeError, JudgeSpec, Verdict, build_judge_request, changed_paths, check_judge_is_not_agent,
     grade, load_case, parse_judge_reply, snapshot, systemone_path,
 )

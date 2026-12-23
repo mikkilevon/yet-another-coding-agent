@@ -3,10 +3,10 @@ import asyncio
 import pytest
 from temporalio.exceptions import ActivityError
 
-import activities
-import workflows
-from settings import Settings
-from workflows import RunInput
+from harness import activities
+from harness import workflows
+from harness.settings import Settings
+from harness.workflows import RunInput
 
 
 @pytest.fixture

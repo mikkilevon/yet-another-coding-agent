@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import activities
-from settings import Settings
+from harness import activities
+from harness.settings import Settings
 
 
 def _settings() -> Settings:

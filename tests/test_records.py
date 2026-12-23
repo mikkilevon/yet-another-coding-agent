@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from records import NO_BATCH_ID, group_records, new_batch_id, pass_counts, prompt_hash
+from evals.records import NO_BATCH_ID, group_records, new_batch_id, pass_counts, prompt_hash
 
 TOOLS = [{"type": "function", "function": {"name": "read_file"}}]
 

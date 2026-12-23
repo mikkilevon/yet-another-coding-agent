@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from workspace import prepare_workdir, remove_tree
+from evals.workspace import prepare_workdir, remove_tree
 
 
 def test_prepare_workdir_copies_fixture_without_case_json_and_commits_it(tmp_path):

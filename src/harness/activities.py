@@ -12,8 +12,8 @@ from pathlib import Path
 from openai import AsyncOpenAI
 from temporalio import activity
 
-import tools
-from settings import Settings
+from harness import tools
+from harness.settings import Settings
 
 
 def _function(name: str, description: str, *params: str) -> dict:
