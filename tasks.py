@@ -1,6 +1,7 @@
 """Project tasks. Run from the repo root with the venv active:
 
 invoke --list
+invoke check                          # lint, format check, types and unit tests
 invoke test                           # run the unit tests
 invoke worker                         # leave running in its own terminal
 invoke agent --task "Fix the failing test" --dir some-project
@@ -22,6 +23,26 @@ def test(c):
     result = subprocess.run([sys.executable, "-m", "pytest"], check=False, cwd=ROOT)
     if result.returncode:
         raise SystemExit(result.returncode)
+
+
+CHECKS = (
+    ("ruff", "check"),
+    ("ruff", "format", "--check"),
+    ("mypy",),
+    ("pytest", "-q"),
+)
+
+
+@task
+def check(c):
+    """Run every static check and the unit tests. CI runs this too."""
+    failed = [
+        " ".join(command)
+        for command in CHECKS
+        if subprocess.run([sys.executable, "-m", *command], check=False, cwd=ROOT).returncode
+    ]
+    if failed:
+        raise SystemExit(f"Failed: {', '.join(failed)}")
 
 
 @task
