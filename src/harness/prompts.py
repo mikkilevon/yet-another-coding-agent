@@ -20,7 +20,9 @@ SYSTEM = (
 )
 
 
-def _function(name: str, description: str, *params: str) -> dict[str, Any]:
+def _function(
+    name: str, description: str, *params: str, optional: tuple[str, ...] = ()
+) -> dict[str, Any]:
     return {
         "type": "function",
         "function": {
@@ -28,7 +30,7 @@ def _function(name: str, description: str, *params: str) -> dict[str, Any]:
             "description": description,
             "parameters": {
                 "type": "object",
-                "properties": {p: {"type": "string"} for p in params},
+                "properties": {p: {"type": "string"} for p in (*params, *optional)},
                 "required": list(params),
             },
         },
@@ -39,15 +41,20 @@ def run_command_tool(platform: str) -> dict[str, Any]:
     """The run_command schema, naming only the shell this platform uses."""
     return _function(
         "run_command",
-        f"Run one shell command in the project folder. The shell is {tools.shell_name(platform)}.",
+        f"Run one shell command in the workspace. The shell is {tools.shell_name(platform)}.",
         "command",
         "reason",
     )
 
 
 TOOLS = [
-    _function("list_files", "List all files in the project."),
-    _function("read_file", "Read a file. Path is relative to the project root.", "path"),
+    _function(
+        "list_files",
+        "List one folder of the workspace, not its subfolders. Path is relative to the workspace, "
+        "which is also the default. Folders end in /. Files ignored by git are hidden.",
+        optional=("path",),
+    ),
+    _function("read_file", "Read a file. Path is relative to the workspace.", "path"),
     _function(
         "edit_file",
         "Replace text old_text, which must occur exactly once, with new_text, on file at path.",

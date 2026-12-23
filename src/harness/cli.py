@@ -28,6 +28,7 @@ from temporalio.worker import Worker
 
 from harness import activities
 from harness.approval import Answer, parse_answer
+from harness.git import run_git
 from harness.logs import show_harness_logs
 from harness.settings import load_settings
 from harness.workflows import CodingAgent, PendingCommand, RunInput
@@ -43,13 +44,7 @@ class RunCancelled(Exception):
 
 
 def git(folder: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(folder), *args],
-        check=True,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    ).stdout
+    return run_git(folder, *args).decode("utf-8", errors="replace")
 
 
 def check_workspace(workspace: Path) -> None:
@@ -57,6 +52,8 @@ def check_workspace(workspace: Path) -> None:
         dirty = git(workspace, "status", "--porcelain")
     except subprocess.CalledProcessError:
         sys.exit("Not a git repository")
+    except FileNotFoundError as error:
+        sys.exit(str(error))
     if dirty:
         sys.exit("Commit or stash your changes first")
 

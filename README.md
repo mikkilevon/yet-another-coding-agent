@@ -85,6 +85,7 @@ src/harness/
   approval.py      the automatic decision and the reading of answers
   prompts.py       the system prompt and tool definitions
   tools.py         plain, testable file and command functions
+  git.py           runs git without programs from the project
   settings.py      .env values, kept out of os.environ
   logs.py          logging setup for the CLI and the worker
   worker.py        worker for evals only (invoke worker)

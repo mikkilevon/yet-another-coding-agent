@@ -1,5 +1,3 @@
-import re
-
 import pytest
 
 from harness import tools
@@ -23,33 +21,76 @@ def test_safe_path_rejects_absolute_path_outside_root(tmp_path, tmp_path_factory
         tools.safe_path(tmp_path, str(outside))
 
 
-def test_list_files_returns_sorted_relative_posix_paths(tmp_path):
-    (tmp_path / "b.py").write_text("", encoding="utf-8")
-    (tmp_path / "pkg").mkdir()
-    (tmp_path / "pkg" / "a.py").write_text("", encoding="utf-8")
+@pytest.mark.parametrize("extra", [0, 1])
+def test_format_listing_cuts_only_when_the_limit_is_passed(extra):
+    entries = ["a" * 50, "b" * (49 + extra)]
 
-    assert tools.list_files(tmp_path) == "b.py\npkg/a.py"
+    listing = tools.format_listing(entries, limit=100)
 
-
-def test_list_files_skips_pycache(tmp_path):
-    (tmp_path / "__pycache__").mkdir()
-    (tmp_path / "__pycache__" / "m.pyc").write_bytes(b"")
-    (tmp_path / "m.py").write_text("", encoding="utf-8")
-
-    assert tools.list_files(tmp_path) == "m.py"
+    expected = [entries[0], "[1 more entries not shown]"] if extra else entries
+    assert listing == "\n".join(expected)
 
 
-def test_list_files_reports_empty_folder(tmp_path):
-    assert tools.list_files(tmp_path) == "(no files)"
+def test_format_listing_counts_what_it_leaves_out_of_a_huge_folder():
+    lines = tools.format_listing([f"image-{number:05}.txt" for number in range(20_000)]).split("\n")
+
+    assert len("\n".join(lines)) <= tools.MAX_CHARS
+    assert lines[-1] == f"[{20_000 - len(lines[:-1])} more entries not shown]"
 
 
-def test_existing_file_lists_available_files_when_missing(tmp_path):
-    (tmp_path / "real.txt").write_text("x", encoding="utf-8")
+def test_list_folder_reads_the_disk_without_git_files(tmp_path):
+    (tmp_path / "src" / "deep").mkdir(parents=True)
+    (tmp_path / "src" / "b.py").write_text("", encoding="utf-8")
 
-    with pytest.raises(
-        ValueError, match=re.escape("no file 'missing.txt'. Available files:\nreal.txt")
-    ):
-        tools.existing_file(tmp_path, "missing.txt")
+    assert tools.list_folder(tmp_path, "src", []) == "src/deep/\nsrc/b.py"
+
+
+def test_list_folder_shows_only_the_files_git_shows(tmp_path):
+    (tmp_path / "a.py").write_text("", encoding="utf-8")
+    (tmp_path / "debug.log").write_text("", encoding="utf-8")
+
+    assert tools.list_folder(tmp_path, "", ["a.py", "deleted.py"]) == "a.py"
+
+
+def test_list_folder_reports_an_empty_folder(tmp_path):
+    assert tools.list_folder(tmp_path, "", []) == "(empty folder)"
+
+
+def test_existing_folder_rejects_a_file(tmp_path):
+    (tmp_path / "a.py").write_text("", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="is a file"):
+        tools.existing_folder(tmp_path, "a.py")
+
+
+def test_existing_folder_rejects_a_missing_folder(tmp_path):
+    with pytest.raises(tools.MissingPathError, match="no folder 'nope'"):
+        tools.existing_folder(tmp_path, "nope")
+
+
+def test_existing_folder_rejects_a_path_outside_the_workspace(tmp_path):
+    with pytest.raises(ValueError, match="outside the workspace"):
+        tools.existing_folder(tmp_path, "..")
+
+
+def test_missing_path_text_suggests_a_file_that_exists(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "cart.py").write_text("", encoding="utf-8")
+    error = tools.MissingPathError("cart.py", "file")
+
+    text = tools.missing_path_text(tmp_path, error, ["old/cart.py", "src/cart.py"])
+
+    assert text == "no file 'cart.py'. Close matches:\nsrc/cart.py"
+
+
+def test_missing_path_text_is_the_error_when_nothing_is_close(tmp_path):
+    error = tools.MissingPathError("cart.py", "file")
+
+    assert tools.missing_path_text(tmp_path, error, []) == str(error)
+
+
+def test_close_matches_ignores_unrelated_names():
+    assert tools.close_matches("src/cart.py", ["src/invoice.py", "README.md"], bool) == []
 
 
 def test_read_file_returns_content(tmp_path):

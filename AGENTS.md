@@ -24,7 +24,7 @@ Run `invoke check` before committing. It runs `ruff check`, `ruff format --check
 
 ## Errors
 
-- Raise specific exceptions with a message the caller can act on. The message names the input and says how to recover, as in `existing_file`, which lists the available files.
+- Raise specific exceptions with a message the caller can act on. The message names the input and says how to recover, as in `MissingPathError`, which points to `list_files`.
 - Catch an exception only where you can handle it or add context. Re-raise with `raise ... from exc` when you wrap one.
 - Treat model output, file contents and command output as untrusted. Validate them at the boundary, and keep the validation in code, not in the prompt.
 

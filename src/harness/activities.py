@@ -16,10 +16,13 @@ from openai import AsyncOpenAI
 from temporalio import activity
 
 from harness import tools
+from harness.git import run_git
 from harness.prompts import TOOLS
 from harness.settings import Settings
 
 READ_GRACE_SECONDS = 5
+# Below the 30 seconds a file activity may take, so a slow git still gives a listing.
+GIT_TIMEOUT_SECONDS = 15
 logger = logging.getLogger(__name__)
 
 
@@ -84,6 +87,26 @@ async def _run_shell(
     return exit_code, output.decode("utf-8", errors="replace"), timed_out
 
 
+def _git_files(workspace: Path) -> list[str]:
+    """Tracked and untracked files that git does not ignore. Empty when git cannot answer."""
+    options = ("-z", "--cached", "--others", "--exclude-standard")
+    try:
+        output = run_git(workspace, "ls-files", *options, timeout=GIT_TIMEOUT_SECONDS)
+    except (OSError, subprocess.SubprocessError) as error:
+        logger.info("%s git cannot list the workspace: %s", _run_id(), type(error).__name__)
+        return []
+    return [name for name in output.decode("utf-8", errors="replace").split("\0") if name]
+
+
+async def _error_text(workspace: Path, error: ValueError) -> str:
+    """The text the model reads for a tool error, with close matches for a missing path."""
+    if not isinstance(error, tools.MissingPathError):
+        return f"ERROR: {error}"
+    git_files = await asyncio.to_thread(_git_files, workspace)
+    text = await asyncio.to_thread(tools.missing_path_text, workspace, error, git_files)
+    return f"ERROR: {text}"
+
+
 class Activities:
     """The activities. The worker registers the bound methods of one instance."""
 
@@ -127,15 +150,19 @@ class Activities:
 
     # ValueError becomes text for the model. Other errors are retried by Temporal.
     @activity.defn
-    async def list_files(self, workspace: str) -> str:
-        return tools.list_files(Path(workspace))
+    async def list_files(self, workspace: str, path: str) -> str:
+        git_files = await asyncio.to_thread(_git_files, Path(workspace))
+        try:
+            return tools.list_folder(Path(workspace), path, git_files)
+        except ValueError as error:
+            return await _error_text(Path(workspace), error)
 
     @activity.defn
     async def read_file(self, workspace: str, path: str) -> str:
         try:
             return tools.read_file(Path(workspace), path)
         except ValueError as error:
-            return f"ERROR: {error}"
+            return await _error_text(Path(workspace), error)
 
     @activity.defn
     async def prepare_edit(
@@ -144,7 +171,7 @@ class Activities:
         try:
             return {"content": tools.prepare_edit(Path(workspace), path, old_text, new_text)}
         except ValueError as error:
-            return {"error": f"ERROR: {error}"}
+            return {"error": await _error_text(Path(workspace), error)}
 
     @activity.defn
     async def write_file(self, workspace: str, path: str, content: str) -> str:

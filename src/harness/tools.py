@@ -1,8 +1,24 @@
 """File tools as plain functions: no Temporal, no model, easy to test."""
 
-from pathlib import Path
+from collections.abc import Callable, Iterable
+from difflib import SequenceMatcher, get_close_matches
+from itertools import islice
+from pathlib import Path, PurePosixPath
+from typing import Literal
 
 MAX_CHARS = 4000
+MAX_MATCHES = 5
+# How alike two names must be, from 0 to 1. Lower values suggest unrelated files.
+NAME_SIMILARITY = 0.75
+
+
+class MissingPathError(ValueError):
+    """The model named a file or folder that does not exist."""
+
+    def __init__(self, path: str, kind: Literal["file", "folder"]) -> None:
+        super().__init__(f"no {kind} '{path}'. Call list_files to see what exists")
+        self.path = path
+        self.kind = kind
 
 
 def safe_path(root: Path, path: str) -> Path:
@@ -13,19 +29,121 @@ def safe_path(root: Path, path: str) -> Path:
     return target
 
 
-def list_files(root: Path) -> str:
-    names = sorted(
-        p.relative_to(root).as_posix()
-        for p in root.rglob("*")
-        if p.is_file() and "__pycache__" not in p.parts
+def existing_folder(root: Path, path: str) -> Path:
+    target = safe_path(root, path)
+    if target.is_file():
+        raise ValueError(f"'{path}' is a file. Use read_file to read it")
+    if not target.is_dir():
+        raise MissingPathError(path, "folder")
+    return target
+
+
+def _entries_on_disk(folder: Path) -> set[str]:
+    """The names in the folder except .git. Folders end in /."""
+    return {
+        f"{item.name}/" if item.is_dir() else item.name
+        for item in folder.iterdir()
+        if item.name != ".git"
+    }
+
+
+def _entries_in_git(root: Path, prefix: str, git_files: list[str]) -> set[str]:
+    """Like _entries_on_disk, for the files git shows. Git still lists files deleted from disk."""
+    entries: set[str] = set()
+    for file in git_files:
+        # Git shows an untracked nested repo as one entry, "vendor/dep/", and not its files.
+        if not file.startswith(prefix) or file == prefix:
+            continue
+        name, separator, _ = file.removeprefix(prefix).partition("/")
+        if name + separator in entries or not (root / file).exists():
+            continue
+        # A submodule is one entry without a slash, but it is a folder.
+        is_folder = separator or (root / file).is_dir()
+        entries.add(f"{name}/" if is_folder else name)
+    return entries
+
+
+def _not_shown(count: int) -> str:
+    return f"[{count} more entries not shown]"
+
+
+def format_listing(entries: list[str], limit: int = MAX_CHARS) -> str:
+    """One entry per line. Whole entries are cut to fit the limit, and the last line counts them."""
+    text = "\n".join(entries)
+    if len(text) <= limit:
+        return text or "(empty folder)"
+    room = limit - len(_not_shown(len(entries)))
+    shown: list[str] = []
+    for entry in entries:
+        room -= len(entry) + 1
+        if room < 0:
+            break
+        shown.append(entry)
+    return "\n".join([*shown, _not_shown(len(entries) - len(shown))])
+
+
+def list_folder(root: Path, path: str, git_files: list[str]) -> str:
+    """One level of a folder: folders first, each entry as a path from the workspace.
+
+    Shows what git shows. A folder git has nothing for, such as an ignored one, is read from disk.
+    """
+    folder = existing_folder(root, path)
+    relative = folder.relative_to(root.resolve())
+    prefix = "" if relative == Path() else f"{relative.as_posix()}/"
+    try:
+        entries = _entries_in_git(root, prefix, git_files) or _entries_on_disk(folder)
+    except PermissionError as error:
+        raise ValueError(f"may not read folder '{path}'") from error
+    in_order = sorted(entries, key=lambda entry: (not entry.endswith("/"), entry))
+    return format_listing([prefix + entry for entry in in_order])
+
+
+def _folders_of(files: list[str]) -> set[str]:
+    """Every folder the files are in. A nested repo, "vendor/dep/", is a folder itself."""
+    folders = {folder.as_posix() for file in files for folder in PurePosixPath(file).parents}
+    nested_repos = {file.rstrip("/") for file in files if file.endswith("/")}
+    return (folders | nested_repos) - {"."}
+
+
+def close_matches(
+    path: str, candidates: Iterable[str], is_match: Callable[[str], bool]
+) -> list[str]:
+    """Up to MAX_MATCHES candidates with the same last name, or else a similar one.
+
+    The most similar whole path comes first. is_match says whether a candidate may be suggested.
+    """
+    wanted = path.replace("\\", "/").rstrip("/").lower()
+    by_name: dict[str, list[str]] = {}
+    for candidate in candidates:
+        by_name.setdefault(PurePosixPath(candidate).name.lower(), []).append(candidate)
+
+    def best(names: list[str]) -> list[str]:
+        found = sorted(match for name in names for match in by_name.get(name, []))
+        found.sort(key=lambda match: SequenceMatcher(None, wanted, match.lower()).ratio())
+        return list(islice(filter(is_match, reversed(found)), MAX_MATCHES))
+
+    name = PurePosixPath(wanted).name
+    return best([name]) or best(
+        get_close_matches(name, by_name, n=MAX_MATCHES, cutoff=NAME_SIMILARITY)
     )
-    return "\n".join(names) or "(no files)"
+
+
+def missing_path_text(root: Path, error: MissingPathError, git_files: list[str]) -> str:
+    """The error with a few close matches, or as it is when nothing is close."""
+    if error.kind == "folder":
+        folders = close_matches(error.path, _folders_of(git_files), lambda m: (root / m).is_dir())
+        matches = [f"{folder}/" for folder in folders]
+    else:
+        matches = close_matches(error.path, git_files, lambda m: (root / m).is_file())
+    if not matches:
+        return str(error)
+    return "\n".join([f"no {error.kind} '{error.path}'. Close matches:", *matches])
 
 
 def existing_file(root: Path, path: str) -> Path:
     target = safe_path(root, path)
     if not target.is_file():
-        raise ValueError(f"no file '{path}'. Available files:\n{list_files(root)}")
+        raise MissingPathError(path, "file")
     return target
 
 
