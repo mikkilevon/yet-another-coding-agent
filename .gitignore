@@ -2,6 +2,5 @@
 .venv/
 temporal.db
 *.pyc
-milestone2/runs
 evals/results*.jsonl
 evals/work/
