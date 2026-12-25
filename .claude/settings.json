@@ -1,5 +1,20 @@
 {
+  "extraKnownMarketplaces": {
+    "claude-plugins-official": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/claude-plugins-official"
+      }
+    },
+    "temporal-marketplace": {
+      "source": {
+        "source": "git",
+        "url": "https://github.com/temporalio/agent-skills.git"
+      }
+    }
+  },
   "enabledPlugins": {
-    "temporal@temporal-marketplace": true
+    "temporal@temporal-marketplace": true,
+    "mattpocock-skills@claude-plugins-official": true
   }
 }
