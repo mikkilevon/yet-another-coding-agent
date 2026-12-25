@@ -12,6 +12,10 @@ _Avoid_: agent (for the program)
 The folder the agent may read, edit and run commands in. Every path the agent gives is relative to it.
 _Avoid_: run_id, root, folder, workdir, project folder
 
+**Project instructions**:
+The workspace's own guidance for agents, written by its maintainers in `AGENTS.md`.
+_Avoid_: rules, memory, context file, system prompt (for this)
+
 **Run**:
 One execution of the agent workflow on one task, from the first model call to the final answer.
 _Avoid_: session, job
