@@ -144,7 +144,7 @@ def test_run_tool_rejects_arguments_that_are_not_an_object(agent):
 
     output = asyncio.run(coding_agent._run_tool(str(folder), _call("read", '["a.txt"]')))
 
-    assert "arguments must be an object with string values" in output
+    assert "arguments must be a JSON object" in output
 
 
 def test_run_tool_rejects_non_string_argument_values(agent):
@@ -152,7 +152,7 @@ def test_run_tool_rejects_non_string_argument_values(agent):
 
     output = asyncio.run(coding_agent._run_tool(str(folder), _call("read", '{"path": 1}')))
 
-    assert "arguments must be an object with string values" in output
+    assert "path must be a string, got 1" in output
 
 
 def _read_part(agent, **arguments):
@@ -190,20 +190,20 @@ def test_read_reports_an_offset_past_the_end(agent):
 
 
 @pytest.mark.parametrize(
-    ("tool", "arguments"),
+    ("tool", "arguments", "wrong_name"),
     [
-        ("list", {"path": 1}),
-        ("list", {"path": "", "offset": 1}),
-        ("edit", {"path": "a.txt", "old_text": 1, "new_text": "2"}),
-        ("run_command", {"command": 1, "reason": "x"}),
+        ("list", {"path": 1}, "path"),
+        ("list", {"path": "", "offset": 1}, "offset"),
+        ("edit", {"path": "a.txt", "old_text": 1, "new_text": "2"}, "old_text"),
+        ("run_command", {"command": 1, "reason": "x"}, "command"),
     ],
 )
-def test_run_tool_takes_numbers_only_where_the_schema_has_them(agent, tool, arguments):
+def test_run_tool_takes_numbers_only_where_the_schema_has_them(agent, tool, arguments, wrong_name):
     coding_agent, folder = agent
 
     output = asyncio.run(coding_agent._run_tool(str(folder), _call(tool, json.dumps(arguments))))
 
-    assert "arguments must be an object with string values" in output
+    assert f"{wrong_name} must be a string, got 1" in output
 
 
 def test_run_tool_rejects_missing_required_argument(agent):

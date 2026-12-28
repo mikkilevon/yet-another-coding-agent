@@ -82,6 +82,7 @@ The agent edits files and runs commands, so it is treated as untrusted:
 src/harness/
   workflows.py     the agent loop and the approval wait
   activities.py    model calls, file tools and shell commands
+  arguments.py     check the arguments of a tool call
   approval.py      the automatic decision and the reading of answers
   prompts.py       the system prompt and tool definitions
   tools.py         plain, testable file and command functions
