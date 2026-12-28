@@ -65,6 +65,16 @@ def test_prepare_edit_returns_error_text_when_old_text_is_not_unique(run_folder,
     assert result["error"].startswith("ERROR: old_text must match exactly once")
 
 
+def test_file_activities_tell_the_model_that_a_path_is_blocked(run_folder, acts):
+    (run_folder / ".env").write_text("SECRET=1", encoding="utf-8")
+
+    read = asyncio.run(acts.read_file(str(run_folder), ".env"))
+    edit = asyncio.run(acts.prepare_edit(str(run_folder), ".env", "SECRET=1", "x"))
+
+    assert read.startswith("ERROR: the file tools may not open '.env'")
+    assert edit == {"error": read}
+
+
 def test_write_file_writes_and_reports_ok(run_folder, acts):
     (run_folder / "a.txt").write_text("old", encoding="utf-8")
 
