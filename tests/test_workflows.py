@@ -386,7 +386,7 @@ def test_result_has_the_usage_of_every_step(agent, script):
 
     result = _run(coding_agent, folder, approval_policy="auto", allowed_commands=("pytest -q",))
 
-    assert result["usage"] == [
+    assert result["usage_steps"] == [
         Usage(100, 10, 2.0, COMMAND_SECONDS, 0.25),
         Usage(100, 10, 2.0, 0.0, 0.25),
     ]
@@ -402,7 +402,7 @@ def test_tool_time_leaves_out_the_approval_wait(agent, script, answer, tool_seco
 
     result = _run(coding_agent, folder)
 
-    assert result["usage"][0].tool_seconds == tool_seconds
+    assert result["usage_steps"][0].tool_seconds == tool_seconds
 
 
 def test_tool_time_leaves_out_every_wait_of_a_step(agent, script):
@@ -414,7 +414,7 @@ def test_tool_time_leaves_out_every_wait_of_a_step(agent, script):
 
     result = _run(coding_agent, folder)
 
-    seconds = [step.tool_seconds for step in result["usage"]]
+    seconds = [step.tool_seconds for step in result["usage_steps"]]
     assert seconds == [2 * COMMAND_SECONDS, COMMAND_SECONDS, 0.0]
 
 
@@ -426,7 +426,7 @@ def test_a_run_that_stops_at_the_step_limit_still_returns_usage(agent, script):
     result = _run(coding_agent, folder, max_steps=1)
 
     assert result["stop_reason"] == "step_limit"
-    assert result["usage"] == [Usage(100, 10, 2.0, COMMAND_SECONDS, 0.25)]
+    assert result["usage_steps"] == [Usage(100, 10, 2.0, COMMAND_SECONDS, 0.25)]
 
 
 def test_validator_rejects_an_answer_when_nothing_is_pending(agent):

@@ -101,7 +101,7 @@ class CodingAgent:
             {"role": "user", "content": run_input.task},
         ]
         tool_calls: list[dict[str, Any]] = []
-        usage: list[Usage] = []
+        usage_steps: list[Usage] = []
         step = 0
         while run_input.max_steps is None or step < run_input.max_steps:
             step += 1
@@ -115,13 +115,13 @@ class CodingAgent:
             reply = model_reply.message
             messages.append(reply)
             if not reply.get("tool_calls"):
-                usage.append(model_reply.usage)
+                usage_steps.append(model_reply.usage)
                 return {
                     "stop_reason": "answered",
                     "steps": step,
                     "answer": reply["content"],
                     "tool_calls": tool_calls,
-                    "usage": usage,
+                    "usage_steps": usage_steps,
                 }
             tools_started = workflow.time()
             self._approval_seconds = 0.0
@@ -130,13 +130,13 @@ class CodingAgent:
                 tool_calls.append(tool_call_record(call["function"], output))
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": output})
             tool_seconds = workflow.time() - tools_started - self._approval_seconds
-            usage.append(replace(model_reply.usage, tool_seconds=tool_seconds))
+            usage_steps.append(replace(model_reply.usage, tool_seconds=tool_seconds))
         return {
             "stop_reason": "step_limit",
             "steps": step,
             "answer": "step limit reached",
             "tool_calls": tool_calls,
-            "usage": usage,
+            "usage_steps": usage_steps,
         }
 
     async def _execute_command(self, workspace: str, command: str) -> str:

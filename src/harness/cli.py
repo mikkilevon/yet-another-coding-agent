@@ -201,7 +201,7 @@ async def run_cli() -> None:
             print("run cancelled")
             sys.exit(1)
     print(result["answer"])
-    print(usage_line([Usage(**step) for step in result["usage"]]))
+    print(usage_line([Usage(**step) for step in result["usage_steps"]]))
 
 
 def main() -> None:

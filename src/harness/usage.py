@@ -8,7 +8,11 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Usage:
-    """The usage of one step, or the total of several."""
+    """The usage of one step, or the total of several.
+
+    tool_seconds is read from the workflow clock, so it includes Temporal's retries and any time
+    the worker was down while a tool ran. Approval waits are left out.
+    """
 
     tokens_in: int | None
     tokens_out: int | None

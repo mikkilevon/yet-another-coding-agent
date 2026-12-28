@@ -168,7 +168,7 @@ async def run_trial(
         steps=result["steps"],
         finished=stop_reason == "answered",
         tool_calls=result["tool_calls"],
-        usage_steps=result["usage"],
+        usage_steps=result["usage_steps"],
         max_steps=max_steps,
     )
 
