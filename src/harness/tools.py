@@ -1,9 +1,11 @@
 """File tools as plain functions: no Temporal, no model, easy to test."""
 
+import hashlib
 import re
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from difflib import SequenceMatcher, get_close_matches
 from fnmatch import fnmatchcase
 from itertools import islice
@@ -31,6 +33,9 @@ BLOCKED_NAME_PATTERNS = (
     "id_ed25519_sk",
 )
 UNBLOCKED_NAME = ".env.example"
+# States of a path besides the hash of a file. See path_state.
+ABSENT = "absent"
+FOLDER = "folder"
 LINE_ENDING = re.compile(r"\r\n|\r|\n")
 
 
@@ -284,20 +289,56 @@ def replace_once(content: str, old_text: str, new_text: str) -> str:
     return content[:start] + replacement + content[end:]
 
 
-def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> str:
-    """Return the new file content without writing anything."""
-    content = existing_file(root, path).read_text(encoding="utf-8", newline="")
-    return replace_once(content, old_text, new_text)
+def _file_state(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-def write_file(root: Path, path: str, content: str) -> None:
-    """Safe to repeat: writing the same content twice gives the same result."""
+def path_state(target: Path) -> str:
+    """What is at the path: the hash of a file's bytes, ABSENT or FOLDER."""
+    if target.is_dir():
+        return FOLDER
+    try:
+        return _file_state(target.read_bytes())
+    except FileNotFoundError, NotADirectoryError:
+        return ABSENT
+
+
+@dataclass(frozen=True)
+class PreparedEdit:
+    """The new content, and the state of the file it was computed from."""
+
+    content: str
+    original_state: str
+
+
+def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> PreparedEdit:
+    """Compute an edit without writing anything."""
+    # One read, so the state always belongs to the content that was edited.
+    data = existing_file(root, path).read_bytes()
+    content = replace_once(data.decode("utf-8"), old_text, new_text)
+    return PreparedEdit(content, _file_state(data))
+
+
+def write_file(root: Path, path: str, content: str, original_state: str) -> None:
+    """Write the content only if the path is still in its original state.
+
+    Safe to repeat: when the file already has the content, an earlier try worked.
+    """
     target = openable_path(root, path)
+    data = content.encode("utf-8")
+    state = path_state(target)
+    if state == _file_state(data):
+        return
+    if state != original_state:
+        raise ValueError(
+            f"'{path}' was changed or deleted after this edit was prepared, "
+            "so nothing was written. Read the file again before you edit it"
+        )
     temp = target.with_name(target.name + ".tmp")
     # A leftover or planted temp file may be a link, and writing through it would change its target.
     temp.unlink(missing_ok=True)
-    with temp.open("x", encoding="utf-8", newline="") as file:
-        file.write(content)
+    with temp.open("xb") as file:
+        file.write(data)
     temp.replace(target)
 
 

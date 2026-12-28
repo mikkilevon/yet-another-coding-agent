@@ -40,7 +40,7 @@ The CLI starts a Temporal worker for each run, so commands run in your folder wi
 
 ## Design rules learned so far
 
-- **Retries must be safe.** Editing is split into `prepare_edit` (compute and record the new content) and `write_file` (apply it, safe to repeat). Later versions check a hash of the original file.
+- **Retries must be safe.** Editing is split into `prepare_edit` (compute the new content and a hash of the original file) and `write_file` (apply it, safe to repeat). `write_file` writes only if the file on disk still has that hash. If it already has the new content, an earlier try worked. Anything else is an error that asks the model to read the file again.
 - **Prompts are requests, not safeguards.** Anything that must not happen is blocked in code. One cloud model rewrote the tests despite being told not to.
 - **Don't trust the agent's summary.** Judge a run by the diff and the hidden tests, not by its description of its work.
 - **Tool descriptions and error messages are part of the prompt.** Errors should say how to recover.

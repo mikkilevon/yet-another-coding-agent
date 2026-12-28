@@ -5,6 +5,12 @@ import pytest
 from harness import tools
 
 
+def _edit(root, path, old_text, new_text):
+    """Prepare an edit and write it."""
+    edit = tools.prepare_edit(root, path, old_text, new_text)
+    tools.write_file(root, path, edit.content, edit.original_state)
+
+
 def test_safe_path_returns_file_inside_root(tmp_path):
     (tmp_path / "a.txt").write_text("x", encoding="utf-8")
 
@@ -123,7 +129,7 @@ def test_prepare_edit_returns_new_content_without_writing(tmp_path):
 
     result = tools.prepare_edit(tmp_path, "a.txt", "two", "2")
 
-    assert result == "one 2 three"
+    assert result.content == "one 2 three"
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "one two three"
 
 
@@ -169,8 +175,12 @@ def test_prepare_edit_rejects_missing_file(tmp_path):
         tools.prepare_edit(tmp_path, "missing.txt", "a", "b")
 
 
+# The SHA-256 of b"old".
+OLD_STATE = "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"
+
+
 def test_write_file_creates_file_and_leaves_no_temp_file(tmp_path):
-    tools.write_file(tmp_path, "new.txt", "content")
+    tools.write_file(tmp_path, "new.txt", "content", tools.ABSENT)
 
     assert (tmp_path / "new.txt").read_text(encoding="utf-8") == "content"
     assert not (tmp_path / "new.txt.tmp").exists()
@@ -179,16 +189,56 @@ def test_write_file_creates_file_and_leaves_no_temp_file(tmp_path):
 def test_write_file_replaces_existing_content(tmp_path):
     (tmp_path / "a.txt").write_text("old", encoding="utf-8")
 
-    tools.write_file(tmp_path, "a.txt", "new")
+    tools.write_file(tmp_path, "a.txt", "new", OLD_STATE)
 
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "new"
 
 
 def test_write_file_is_safe_to_repeat(tmp_path):
-    tools.write_file(tmp_path, "a.txt", "same")
-    tools.write_file(tmp_path, "a.txt", "same")
+    (tmp_path / "a.txt").write_text("old", encoding="utf-8")
 
-    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "same"
+    tools.write_file(tmp_path, "a.txt", "new", OLD_STATE)
+    tools.write_file(tmp_path, "a.txt", "new", OLD_STATE)
+
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "new"
+
+
+def test_write_file_keeps_a_change_made_after_the_edit_was_prepared(tmp_path):
+    (tmp_path / "a.txt").write_bytes(b"one\ntwo\n")
+    edit = tools.prepare_edit(tmp_path, "a.txt", "two", "2")
+    # Only the line endings differ, which a comparison of the text would miss.
+    (tmp_path / "a.txt").write_bytes(b"one\r\ntwo\r\n")
+
+    with pytest.raises(ValueError, match=r"'a\.txt' was changed or deleted .* Read the file again"):
+        tools.write_file(tmp_path, "a.txt", edit.content, edit.original_state)
+
+    assert (tmp_path / "a.txt").read_bytes() == b"one\r\ntwo\r\n"
+    assert not (tmp_path / "a.txt.tmp").exists()
+
+
+def test_write_file_does_not_bring_back_a_deleted_file(tmp_path):
+    with pytest.raises(ValueError, match="was changed or deleted"):
+        tools.write_file(tmp_path, "a.txt", "new", OLD_STATE)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_file_refuses_a_folder_that_took_the_place_of_the_file(tmp_path):
+    (tmp_path / "a.txt").mkdir()
+
+    with pytest.raises(ValueError, match="was changed or deleted"):
+        tools.write_file(tmp_path, "a.txt", "new", OLD_STATE)
+
+    assert (tmp_path / "a.txt").is_dir()
+
+
+def test_write_file_does_not_replace_a_file_that_should_be_absent(tmp_path):
+    (tmp_path / "a.txt").write_text("old", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="was changed or deleted"):
+        tools.write_file(tmp_path, "a.txt", "new", tools.ABSENT)
+
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "old"
 
 
 def test_write_file_rejects_path_outside_workspace(tmp_path):
@@ -196,13 +246,13 @@ def test_write_file_rejects_path_outside_workspace(tmp_path):
     root.mkdir()
 
     with pytest.raises(ValueError, match="outside the workspace"):
-        tools.write_file(root, "../escaped.txt", "bad")
+        tools.write_file(root, "../escaped.txt", "bad", tools.ABSENT)
 
     assert not (tmp_path / "escaped.txt").exists()
 
 
 def test_write_file_keeps_newlines_as_given(tmp_path):
-    tools.write_file(tmp_path, "a.txt", "one\ntwo\n")
+    tools.write_file(tmp_path, "a.txt", "one\ntwo\n", tools.ABSENT)
 
     assert (tmp_path / "a.txt").read_bytes() == b"one\ntwo\n"
 
@@ -262,8 +312,7 @@ def test_format_command_result_reports_timeout_with_partial_output():
 def test_prepare_edit_leaves_other_lines_of_a_mixed_file_alone(tmp_path, before, after):
     (tmp_path / "a.txt").write_bytes(before)
 
-    result = tools.prepare_edit(tmp_path, "a.txt", "two", "2\n2.5")
-    tools.write_file(tmp_path, "a.txt", result)
+    _edit(tmp_path, "a.txt", "two", "2\n2.5")
 
     assert (tmp_path / "a.txt").read_bytes() == after
 
@@ -289,8 +338,7 @@ def test_prepare_edit_leaves_other_lines_of_a_mixed_file_alone(tmp_path, before,
 def test_prepare_edit_keeps_line_endings(tmp_path, before, old_text, new_text, after):
     (tmp_path / "a.txt").write_bytes(before)
 
-    result = tools.prepare_edit(tmp_path, "a.txt", old_text, new_text)
-    tools.write_file(tmp_path, "a.txt", result)
+    _edit(tmp_path, "a.txt", old_text, new_text)
 
     assert (tmp_path / "a.txt").read_bytes() == after
 
@@ -342,7 +390,7 @@ def _assert_refused_and_unchanged(root, path, target):
     for call in (
         lambda: tools.read_file(root, path),
         lambda: tools.prepare_edit(root, path, "SECRET=1", "x"),
-        lambda: tools.write_file(root, path, "x"),
+        lambda: tools.write_file(root, path, "x", tools.ABSENT),
     ):
         with pytest.raises(ValueError, match="file tools may not open") as caught:
             call()
@@ -382,7 +430,7 @@ def test_file_tools_refuse_other_windows_spellings(tmp_path, path):
 @pytest.mark.parametrize("path", [".env", ".env.::$DATA", *WINDOWS_SPELLINGS])
 def test_write_file_does_not_create_a_blocked_file(tmp_path, path):
     with pytest.raises(ValueError, match="file tools may not open"):
-        tools.write_file(tmp_path, path, "x")
+        tools.write_file(tmp_path, path, "x", tools.ABSENT)
 
     assert list(tmp_path.iterdir()) == []
 
@@ -418,7 +466,7 @@ def test_write_file_does_not_write_through_a_link_at_its_temp_path(tmp_path):
     secret = _secret_file(tmp_path / ".env")
     (tmp_path / "a.txt.tmp").hardlink_to(secret)
 
-    tools.write_file(tmp_path, "a.txt", "new")
+    tools.write_file(tmp_path, "a.txt", "new", tools.ABSENT)
 
     assert secret.read_text(encoding="utf-8") == "SECRET=1"
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "new"
@@ -449,7 +497,7 @@ def test_file_tools_open_names_that_only_look_blocked(tmp_path, path):
     target.write_text("old", encoding="utf-8")
 
     assert tools.read_file(tmp_path, path) == "old"
-    tools.write_file(tmp_path, path, tools.prepare_edit(tmp_path, path, "old", "new"))
+    _edit(tmp_path, path, "old", "new")
 
     assert target.read_text(encoding="utf-8") == "new"
 

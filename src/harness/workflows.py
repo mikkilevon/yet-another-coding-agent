@@ -227,7 +227,11 @@ class CodingAgent:
                 if "error" in plan:
                     return plan["error"]
                 return await _file_activity(
-                    activities.Activities.write_file, workspace, path, plan["content"]
+                    activities.Activities.write_file,
+                    workspace,
+                    path,
+                    plan["content"],
+                    plan["original_state"],
                 )
             return f"ERROR: unknown tool '{name}'"
         except (ValueError, KeyError) as error:
