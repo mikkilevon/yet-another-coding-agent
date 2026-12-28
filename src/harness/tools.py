@@ -13,8 +13,8 @@ MAX_CHARS = 4000
 MAX_MATCHES = 5
 # How alike two names must be, from 0 to 1. Lower values suggest unrelated files.
 NAME_SIMILARITY = 0.75
-# File and folder names the file tools may not open, in lower case.
-BLOCKED_NAMES = (
+# Files and folders the file tools may not open, in lower case. Matched on every part of a path.
+BLOCKED_NAME_PATTERNS = (
     ".git",
     ".env*",
     "*.pem",
@@ -28,7 +28,7 @@ BLOCKED_NAMES = (
     "id_ed25519",
     "id_ed25519_sk",
 )
-ALLOWED_NAME = ".env.example"
+UNBLOCKED_NAME = ".env.example"
 LINE_ENDING = re.compile(r"\r\n|\r|\n")
 
 
@@ -55,9 +55,9 @@ def _is_blocked_name(name: str) -> bool:
     # Windows opens .env for ".env.", ".env " and ".env::$DATA" too.
     spellings = {lower, lower.partition(":")[0].rstrip(". ")}
     return any(
-        spelling != ALLOWED_NAME and fnmatchcase(spelling, pattern)
+        spelling != UNBLOCKED_NAME and fnmatchcase(spelling, pattern)
         for spelling in spellings
-        for pattern in BLOCKED_NAMES
+        for pattern in BLOCKED_NAME_PATTERNS
     )
 
 
@@ -66,6 +66,7 @@ def _names_in_workspace(root: Path, path: Path) -> tuple[str, ...]:
     for base in (root, root.resolve()):
         if path.is_relative_to(base):
             return path.relative_to(base).parts
+    # An absolute path that reaches the workspace by another name. Checking too much is safe.
     return path.parts
 
 
@@ -256,7 +257,10 @@ def write_file(root: Path, path: str, content: str) -> None:
     """Safe to repeat: writing the same content twice gives the same result."""
     target = openable_path(root, path)
     temp = target.with_name(target.name + ".tmp")
-    temp.write_text(content, encoding="utf-8", newline="")
+    # A leftover or planted temp file may be a link, and writing through it would change its target.
+    temp.unlink(missing_ok=True)
+    with temp.open("x", encoding="utf-8", newline="") as file:
+        file.write(content)
     temp.replace(target)
 
 

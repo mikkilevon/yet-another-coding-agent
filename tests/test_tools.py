@@ -295,13 +295,6 @@ def test_read_file_shows_crlf_as_lf(tmp_path):
     assert tools.read_file(tmp_path, "a.txt") == "one\ntwo\n"
 
 
-def test_read_file_refuses_a_blocked_file_and_names_it(tmp_path):
-    (tmp_path / ".env").write_text("SECRET=1", encoding="utf-8")
-
-    with pytest.raises(ValueError, match=r"file tools may not open '\.env'"):
-        tools.read_file(tmp_path, ".env")
-
-
 BLOCKED_PATHS = [
     ".git/config",
     ".git/hooks/pre-commit",
@@ -406,6 +399,16 @@ def test_file_tools_refuse_a_junction_to_or_from_a_blocked_name(tmp_path, link, 
     _winapi.CreateJunction(str(tmp_path / folder), str(tmp_path / link))
 
     _assert_refused_and_unchanged(tmp_path, f"{link}/config", target)
+
+
+def test_write_file_does_not_write_through_a_link_at_its_temp_path(tmp_path):
+    secret = _secret_file(tmp_path / ".env")
+    (tmp_path / "a.txt.tmp").hardlink_to(secret)
+
+    tools.write_file(tmp_path, "a.txt", "new")
+
+    assert secret.read_text(encoding="utf-8") == "SECRET=1"
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "new"
 
 
 def test_file_tools_refuse_a_blocked_absolute_path(tmp_path):
