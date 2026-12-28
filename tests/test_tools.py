@@ -130,21 +130,37 @@ def test_prepare_edit_returns_new_content_without_writing(tmp_path):
 def test_prepare_edit_rejects_zero_matches(tmp_path):
     (tmp_path / "a.txt").write_text("one", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="matched 0 times"):
+    with pytest.raises(ValueError, match=r"matched 0 times\. Read the file again"):
         tools.prepare_edit(tmp_path, "a.txt", "two", "2")
 
 
-def test_prepare_edit_rejects_two_matches(tmp_path):
-    (tmp_path / "a.txt").write_text("x x", encoding="utf-8")
+@pytest.mark.parametrize(
+    ("content", "old_text", "found"),
+    [
+        (b"x\na\nx\n", "x", "matched 2 times, on lines 1, 3. Add more of the surrounding text"),
+        (b"a\nx x\n", "x", "matched 2 times, on line 2."),
+        # Lines are counted as the read tool shows them, where CRLF and a lone CR end a line too.
+        (b"a\r\nx\rb\nx\r\nx", "x", "matched 3 times, on lines 2, 4, 5."),
+        (b"one\r\ntwo\r\none\r\ntwo\r\n", "one\ntwo", "matched 2 times, on lines 1, 3."),
+        # Overlapping matches are different places to edit.
+        (b"a\na\na\n", "a\na\n", "matched 2 times, on lines 1, 2."),
+        (b"x\n" * 10, "x", "matched 10 times, on lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10."),
+        (b"x\n" * 5000, "x", "on lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 4990 more."),
+    ],
+)
+def test_prepare_edit_names_the_lines_of_several_matches(tmp_path, content, old_text, found):
+    (tmp_path / "a.txt").write_bytes(content)
 
-    with pytest.raises(ValueError, match="matched 2 times"):
-        tools.prepare_edit(tmp_path, "a.txt", "x", "y")
+    with pytest.raises(ValueError, match="old_text must match exactly once") as caught:
+        tools.prepare_edit(tmp_path, "a.txt", old_text, "y")
+
+    assert found in str(caught.value)
 
 
 def test_prepare_edit_rejects_empty_old_text(tmp_path):
     (tmp_path / "a.txt").write_text("abc", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="matched 0 times"):
+    with pytest.raises(ValueError, match="old_text must not be empty"):
         tools.prepare_edit(tmp_path, "a.txt", "", "y")
 
 
@@ -279,13 +295,10 @@ def test_prepare_edit_keeps_line_endings(tmp_path, before, old_text, new_text, a
     assert (tmp_path / "a.txt").read_bytes() == after
 
 
-@pytest.mark.parametrize(
-    ("content", "count"), [(b"one\r\nthree\r\n", 0), (b"one\r\ntwo\r\none\r\ntwo\r\n", 2)]
-)
-def test_prepare_edit_rejects_zero_and_two_matches_in_a_crlf_file(tmp_path, content, count):
-    (tmp_path / "a.txt").write_bytes(content)
+def test_prepare_edit_rejects_zero_matches_in_a_crlf_file(tmp_path):
+    (tmp_path / "a.txt").write_bytes(b"one\r\nthree\r\n")
 
-    with pytest.raises(ValueError, match=f"matched {count} times"):
+    with pytest.raises(ValueError, match="matched 0 times"):
         tools.prepare_edit(tmp_path, "a.txt", "one\ntwo", "x")
 
 
