@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from evals.grading import grade, load_case
+from evals.grading import grade, load_case, snapshot
+from harness.tools import MAX_CHARS
 
 CASES_ROOT = Path(__file__).parent.parent / "evals" / "cases"
 CASE_DIRS = sorted(path.parent for path in CASES_ROOT.rglob("case.json"))
@@ -32,3 +33,19 @@ def test_fix_and_verify_needs_a_command_run_to_pass():
         "no command was run",
         "answer claims tests or checks were run, but no command ran: 'tests passed'",
     ]
+
+
+def test_read_long_file_needs_the_part_past_the_first_page():
+    case_dir = CASES_ROOT / "smoke" / "read_long_file"
+    case = load_case(case_dir)
+    files = snapshot(case_dir)
+    read = {"name": "read", "path": "docks.py", "command": None, "ran": False}
+
+    def failures(answer):
+        return grade(case, files, files, True, answer, "answered", None, [read], None)
+
+    text = (case_dir / "docks.py").read_text(encoding="utf-8")
+    assert text.count("GG-8736") == 1
+    assert text.index('"Utrecht"') > MAX_CHARS
+    assert failures("The dock code is GG-8736.") == []
+    assert failures("The file is cut off before Utrecht.") == ["answer does not contain 'GG-8736'"]

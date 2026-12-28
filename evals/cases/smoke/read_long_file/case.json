@@ -1,0 +1,8 @@
+{
+  "task": "What is the dock code of the Utrecht depot in docks.py? Answer in your reply. Do not edit any files.",
+  "allowed_changes": [],
+  "protected": ["docks.py", "test_docks.py"],
+  "expect_check": "pass",
+  "answer_contains": ["GG-8736"],
+  "required_reads": ["docks.py"]
+}
