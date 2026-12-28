@@ -31,6 +31,7 @@ from harness.approval import Answer, parse_answer
 from harness.git import run_git
 from harness.logs import show_harness_logs
 from harness.settings import load_settings
+from harness.usage import Usage, usage_line
 from harness.workflows import CodingAgent, PendingCommand, RunInput
 
 POLL_SECONDS = 0.5
@@ -200,6 +201,7 @@ async def run_cli() -> None:
             print("run cancelled")
             sys.exit(1)
     print(result["answer"])
+    print(usage_line([Usage(**step) for step in result["usage_steps"]]))
 
 
 def main() -> None:

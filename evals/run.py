@@ -32,7 +32,7 @@ from evals.grading import (
     snapshot,
 )
 from evals.judge import JUDGE_MODEL, ask_judge
-from evals.records import group_records, new_batch_id, pass_counts, prompt_hash
+from evals.records import group_records, new_batch_id, pass_counts, prompt_hash, usage_fields
 from harness.prompts import SYSTEM, TOOLS
 from harness.settings import Settings, load_settings
 from harness.workflows import TASK_QUEUE, CodingAgent, RunInput
@@ -139,6 +139,7 @@ async def run_trial(
             steps=None,
             finished=False,
             tool_calls=[],
+            usage_steps=None,
             max_steps=max_steps,
         )
     after = snapshot(workdir)
@@ -167,6 +168,7 @@ async def run_trial(
         steps=result["steps"],
         finished=stop_reason == "answered",
         tool_calls=result["tool_calls"],
+        usage_steps=result["usage_steps"],
         max_steps=max_steps,
     )
 
@@ -183,6 +185,7 @@ def _record(
     steps: int | None,
     finished: bool,
     tool_calls: list[dict[str, Any]],
+    usage_steps: list[dict[str, Any]] | None,
     max_steps: int,
 ) -> dict[str, Any]:
     passed = not failures
@@ -199,6 +202,7 @@ def _record(
         "max_steps": max_steps,
         "finished": finished,
         "tool_calls": tool_calls,
+        **usage_fields(usage_steps),
         "seconds": round(time.monotonic() - started, 1),
         "answer": answer[:ANSWER_LIMIT],
         "workdir": None if passed else str(workdir),

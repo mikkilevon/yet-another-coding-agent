@@ -8,6 +8,7 @@ import pytest
 
 from harness import activities
 from harness.settings import Settings
+from harness.usage import Usage
 
 
 def _settings() -> Settings:
@@ -170,7 +171,8 @@ class _FakeClient:
         self.kwargs = kwargs
         self.reply = reply
         _FakeClient.created.append(kwargs)
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+        raw = SimpleNamespace(create=self._create)
+        self.chat = SimpleNamespace(completions=SimpleNamespace(with_raw_response=raw))
 
     async def _create(self, **kwargs):
         if isinstance(self.reply, Exception):
@@ -184,12 +186,13 @@ class _FakeClient:
         return None
 
 
-def _reply(content="", tool_calls=None, usage=True):
+def _reply(content="", tool_calls=None, usage=True, headers=None):
     message = SimpleNamespace(content=content, tool_calls=tool_calls)
-    return SimpleNamespace(
+    completion = SimpleNamespace(
         choices=[SimpleNamespace(message=message)],
         usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2) if usage else None,
     )
+    return SimpleNamespace(headers=headers or {}, parse=lambda: completion)
 
 
 def _activities() -> activities.Activities:
@@ -218,8 +221,7 @@ def test_call_llm_returns_plain_assistant_message(llm, caplog):
         _activities().call_llm("local-qwen3.5", [{"role": "user", "content": "hi"}])
     )
 
-    assert result == {"role": "assistant", "content": "done"}
-    assert "tool_calls" not in result
+    assert result.message == {"role": "assistant", "content": "done"}
     assert "local-qwen3.5" in caplog.text
 
 
@@ -231,7 +233,7 @@ def test_call_llm_returns_tool_calls_as_dicts(llm):
 
     result = asyncio.run(_activities().call_llm("m", []))
 
-    assert result["tool_calls"] == [call.model_dump()]
+    assert result.message["tool_calls"] == [call.model_dump()]
 
 
 def test_call_llm_passes_endpoint_and_disables_client_retries(llm):
@@ -248,8 +250,31 @@ def test_call_llm_handles_missing_usage(llm, caplog):
 
     result = asyncio.run(_activities().call_llm("m", []))
 
-    assert result["content"] == "ok"
+    assert result.message["content"] == "ok"
+    assert result.usage.tokens_in is None
+    assert result.usage.tokens_out is None
     assert "in=?, out=?" in caplog.text
+
+
+def test_call_llm_returns_the_usage_of_the_call(llm, monkeypatch):
+    clock = iter([10.0, 12.5])
+    # Replaces the module's name only: the event loop reads the real clock.
+    monkeypatch.setattr(activities, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    llm["reply"] = _reply(headers={"x-litellm-response-cost": "0.002"})
+
+    result = asyncio.run(_activities().call_llm("m", []))
+
+    assert result.usage == Usage(3, 2, 2.5, 0.0, 0.002)
+
+
+@pytest.mark.parametrize(
+    ("headers", "cost"),
+    [({"x-litellm-response-cost": "0"}, 0.0), ({}, None), ({"x-litellm-response-cost": "?"}, None)],
+)
+def test_call_llm_tells_a_free_call_from_an_unknown_cost(llm, headers, cost):
+    llm["reply"] = _reply(headers=headers)
+
+    assert asyncio.run(_activities().call_llm("m", [])).usage.cost == cost
 
 
 def test_call_llm_lets_api_errors_reach_temporal(llm):

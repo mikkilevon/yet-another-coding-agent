@@ -1,6 +1,13 @@
 from datetime import UTC, datetime
 
-from evals.records import NO_BATCH_ID, group_records, new_batch_id, pass_counts, prompt_hash
+from evals.records import (
+    NO_BATCH_ID,
+    group_records,
+    new_batch_id,
+    pass_counts,
+    prompt_hash,
+    usage_fields,
+)
 
 TOOLS = [{"type": "function", "function": {"name": "read_file"}}]
 
@@ -45,6 +52,25 @@ def test_group_records_reads_old_run_id_as_the_batch():
     groups = group_records(records)
 
     assert list(groups) == [("r0", "a"), ("b1", "a")]
+
+
+def test_usage_fields_have_the_total_and_the_steps():
+    step = {"tokens_in": 5, "tokens_out": 1, "model_seconds": 2.0, "tool_seconds": 0.5, "cost": 0.0}
+
+    fields = usage_fields([step, {**step, "cost": None}])
+
+    assert fields["usage_steps"] == [step, {**step, "cost": None}]
+    assert fields["usage"] == {
+        "tokens_in": 10,
+        "tokens_out": 2,
+        "model_seconds": 4.0,
+        "tool_seconds": 1.0,
+        "cost": None,
+    }
+
+
+def test_usage_fields_are_null_when_the_workflow_failed():
+    assert usage_fields(None) == {"usage": None, "usage_steps": None}
 
 
 def test_pass_counts_counts_passed_over_total_per_case():

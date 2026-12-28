@@ -19,10 +19,12 @@ from harness import tools
 from harness.git import run_git
 from harness.prompts import TOOLS
 from harness.settings import Settings
+from harness.usage import ModelReply, Usage, parse_cost
 
 READ_GRACE_SECONDS = 5
 # Below the 30 seconds a file activity may take, so a slow git still gives a listing.
 GIT_TIMEOUT_SECONDS = 15
+COST_HEADER = "x-litellm-response-cost"
 logger = logging.getLogger(__name__)
 
 
@@ -117,7 +119,7 @@ class Activities:
         self._command_timeout = command_timeout
 
     @activity.defn
-    async def call_llm(self, model: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
+    async def call_llm(self, model: str, messages: list[dict[str, Any]]) -> ModelReply:
         beat = asyncio.create_task(_heartbeat())
 
         try:
@@ -128,25 +130,36 @@ class Activities:
                 timeout=290,
             ) as client:
                 started = time.monotonic()
-                response = await client.chat.completions.create(
+                response = await client.chat.completions.with_raw_response.create(
                     model=model, messages=cast(Any, messages), tools=cast(Any, TOOLS)
                 )
         finally:
             beat.cancel()
-        usage = response.usage
+        model_seconds = time.monotonic() - started
+        completion = response.parse()
+        usage = completion.usage
         logger.info(
             "%s %s: %.0fs, in=%s, out=%s",
             _run_id(),
             model,
-            time.monotonic() - started,
+            model_seconds,
             usage.prompt_tokens if usage else "?",
             usage.completion_tokens if usage else "?",
         )
-        message = response.choices[0].message
+        message = completion.choices[0].message
         result: dict[str, Any] = {"role": "assistant", "content": message.content or ""}
         if message.tool_calls:
             result["tool_calls"] = [c.model_dump() for c in message.tool_calls]
-        return result
+        return ModelReply(
+            message=result,
+            usage=Usage(
+                tokens_in=usage.prompt_tokens if usage else None,
+                tokens_out=usage.completion_tokens if usage else None,
+                model_seconds=model_seconds,
+                tool_seconds=0.0,
+                cost=parse_cost(response.headers.get(COST_HEADER)),
+            ),
+        )
 
     # ValueError becomes text for the model. Other errors are retried by Temporal.
     @activity.defn
