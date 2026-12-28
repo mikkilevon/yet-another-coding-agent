@@ -186,10 +186,12 @@ class _FakeClient:
         return None
 
 
-def _reply(content="", tool_calls=None, usage=True, headers=None):
-    message = SimpleNamespace(content=content, tool_calls=tool_calls)
+def _reply(
+    content="", tool_calls=None, usage=True, headers=None, finish_reason="stop", **extra_fields
+):
+    message = SimpleNamespace(content=content, tool_calls=tool_calls, **extra_fields)
     completion = SimpleNamespace(
-        choices=[SimpleNamespace(message=message)],
+        choices=[SimpleNamespace(message=message, finish_reason=finish_reason)],
         usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2) if usage else None,
     )
     return SimpleNamespace(headers=headers or {}, parse=lambda: completion)
@@ -234,6 +236,44 @@ def test_call_llm_returns_tool_calls_as_dicts(llm):
     result = asyncio.run(_activities().call_llm("m", []))
 
     assert result.message["tool_calls"] == [call.model_dump()]
+
+
+@pytest.mark.parametrize("content", ["", None, " \n"])
+def test_call_llm_reads_the_answer_from_the_reasoning_when_content_is_empty(llm, content, caplog):
+    caplog.set_level("INFO", logger="harness")
+    llm["reply"] = _reply(content=content, reasoning_content="I changed a.py.")
+
+    result = asyncio.run(_activities().call_llm("m", []))
+
+    assert result.message == {"role": "assistant", "content": "I changed a.py."}
+    assert "answer taken from the reasoning" in caplog.text
+    assert "I changed a.py." not in caplog.text
+
+
+def test_call_llm_keeps_the_content_when_there_is_reasoning_too(llm):
+    llm["reply"] = _reply(content="done", reasoning_content="thinking")
+
+    assert asyncio.run(_activities().call_llm("m", [])).message["content"] == "done"
+
+
+def test_call_llm_does_not_read_a_cut_off_reasoning_as_the_answer(llm):
+    llm["reply"] = _reply(finish_reason="length", reasoning_content="Thinking: 1.")
+
+    assert asyncio.run(_activities().call_llm("m", [])).message["content"] == ""
+
+
+def test_call_llm_does_not_read_the_reasoning_before_a_tool_call_as_the_answer(llm):
+    call = _FakeToolCall({"id": "c1"})
+    llm["reply"] = _reply(tool_calls=[call], reasoning_content="I should list the files.")
+
+    assert asyncio.run(_activities().call_llm("m", [])).message["content"] == ""
+
+
+@pytest.mark.parametrize("reasoning", [None, "", "  ", ["not text"]])
+def test_call_llm_leaves_the_answer_empty_without_usable_reasoning(llm, reasoning):
+    llm["reply"] = _reply(reasoning_content=reasoning)
+
+    assert asyncio.run(_activities().call_llm("m", [])).message["content"] == ""
 
 
 def test_call_llm_passes_endpoint_and_disables_client_retries(llm):

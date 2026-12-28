@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from openai import AsyncOpenAI
+from openai.types.chat.chat_completion import Choice
 from temporalio import activity
 
 from harness import tools
@@ -31,6 +32,22 @@ logger = logging.getLogger(__name__)
 def _run_id() -> str:
     """The run this activity belongs to, or "-" when it is called outside Temporal."""
     return activity.info().workflow_id or "-" if activity.in_activity() else "-"
+
+
+def _message_text(choice: Choice) -> str:
+    """The text of a reply. local-qwen3.5 often puts its final answer in the reasoning field.
+
+    The reasoning counts only when the model finished and asked for no tool: otherwise it is an
+    unfinished thought, not an answer.
+    """
+    message = choice.message
+    if (message.content or "").strip() or message.tool_calls or choice.finish_reason != "stop":
+        return message.content or ""
+    reasoning = getattr(message, "reasoning_content", None)  # LiteLLM's field, not OpenAI's
+    if not isinstance(reasoning, str) or not reasoning.strip():
+        return ""
+    logger.info("%s content is empty, answer taken from the reasoning", _run_id())
+    return reasoning
 
 
 async def _heartbeat() -> None:
@@ -146,8 +163,9 @@ class Activities:
             usage.prompt_tokens if usage else "?",
             usage.completion_tokens if usage else "?",
         )
-        message = completion.choices[0].message
-        result: dict[str, Any] = {"role": "assistant", "content": message.content or ""}
+        choice = completion.choices[0]
+        message = choice.message
+        result: dict[str, Any] = {"role": "assistant", "content": _message_text(choice)}
         if message.tool_calls:
             result["tool_calls"] = [c.model_dump() for c in message.tool_calls]
         return ModelReply(
