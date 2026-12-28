@@ -11,6 +11,7 @@ from temporalio.exceptions import ActivityError
 
 from harness import activities, tools, workflows
 from harness.settings import Settings
+from harness.usage import ModelReply, Usage
 from harness.workflows import RunInput
 
 
@@ -224,6 +225,10 @@ def test_execute_command_turns_a_failed_activity_into_not_finished_text(agent, m
 # --- The run loop, with the model, command activity and approval prompt scripted. ---
 
 
+COMMAND_SECONDS = 5.0
+APPROVAL_SECONDS = 600.0
+
+
 class _Script:
     """Scripted model replies and answers, and a record of what the model and the commands saw."""
 
@@ -234,6 +239,8 @@ class _Script:
         self.commands: list[str] = []
         self.prompts: list[str] = []
         self.seen_by_model: list[list[dict]] = []
+        self.usage = Usage(100, 10, 2.0, 0.0, 0.25)
+        self.now = 1000.0
 
 
 @pytest.fixture
@@ -244,9 +251,10 @@ def script(agent, monkeypatch):
     async def execute(fn, args, **kwargs):
         if fn is activities.Activities.call_llm:
             scripted.seen_by_model.append([dict(message) for message in args[1]])
-            return scripted.replies.pop(0)
+            return ModelReply(scripted.replies.pop(0), scripted.usage)
         if fn is activities.Activities.run_command:
             scripted.commands.append(args[1])
+            scripted.now += COMMAND_SECONDS
             return "exit code: 0\nok"
         raise AssertionError(f"unexpected activity {fn}")
 
@@ -255,10 +263,12 @@ def script(agent, monkeypatch):
         pending = coding_agent.pending_command()
         scripted.prompts.append(pending.command)
         decision, reason = scripted.answers.pop(0)
+        scripted.now += APPROVAL_SECONDS
         coding_agent.answer_command(pending.call_id, decision, reason)
 
     monkeypatch.setattr(workflows.workflow, "execute_activity", execute)
     monkeypatch.setattr(workflows.workflow, "wait_condition", answer_next_prompt)
+    monkeypatch.setattr(workflows.workflow, "time", lambda: scripted.now)
     return scripted
 
 
@@ -370,6 +380,55 @@ def test_always_approval_does_not_cover_a_different_command(agent, script):
     assert script.commands == ["pytest -q", "pytest -x"]
 
 
+def test_result_has_the_usage_of_every_step(agent, script):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("pytest -q"), _reply("done")]
+
+    result = _run(coding_agent, folder, approval_policy="auto", allowed_commands=("pytest -q",))
+
+    assert result["usage"] == [
+        Usage(100, 10, 2.0, COMMAND_SECONDS, 0.25),
+        Usage(100, 10, 2.0, 0.0, 0.25),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "tool_seconds"), [("y", COMMAND_SECONDS), ("n", 0.0)], ids=["approved", "rejected"]
+)
+def test_tool_time_leaves_out_the_approval_wait(agent, script, answer, tool_seconds):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("pytest -q"), _reply("done")]
+    script.answers = [(answer, "")]
+
+    result = _run(coding_agent, folder)
+
+    assert result["usage"][0].tool_seconds == tool_seconds
+
+
+def test_tool_time_leaves_out_every_wait_of_a_step(agent, script):
+    coding_agent, folder = agent
+    first = _command_reply("pytest -q", call_id="c1")
+    first["tool_calls"] += _command_reply("pytest -x", call_id="c2")["tool_calls"]
+    script.replies = [first, _command_reply("pytest -v"), _reply("done")]
+    script.answers = [("y", ""), ("y", ""), ("y", "")]
+
+    result = _run(coding_agent, folder)
+
+    seconds = [step.tool_seconds for step in result["usage"]]
+    assert seconds == [2 * COMMAND_SECONDS, COMMAND_SECONDS, 0.0]
+
+
+def test_a_run_that_stops_at_the_step_limit_still_returns_usage(agent, script):
+    coding_agent, folder = agent
+    script.replies = [_command_reply("pytest -q")]
+    script.answers = [("y", "")]
+
+    result = _run(coding_agent, folder, max_steps=1)
+
+    assert result["stop_reason"] == "step_limit"
+    assert result["usage"] == [Usage(100, 10, 2.0, COMMAND_SECONDS, 0.25)]
+
+
 def test_validator_rejects_an_answer_when_nothing_is_pending(agent):
     coding_agent, _ = agent
 
@@ -391,6 +450,7 @@ def test_validator_rejects_a_stale_call_id_and_an_unknown_decision(agent, monkey
         coding_agent.answer_command(pending.call_id, "y", "")
 
     monkeypatch.setattr(workflows.workflow, "wait_condition", check_then_answer)
+    monkeypatch.setattr(workflows.workflow, "time", lambda: 0.0)
 
     answer = asyncio.run(coding_agent._ask("c1", "pytest", "check"))
 

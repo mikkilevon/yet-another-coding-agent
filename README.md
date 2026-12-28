@@ -55,7 +55,7 @@ The CLI starts a Temporal worker for each run, so commands run in your folder wi
 | 1 | One-tool loop on Temporal, with recovery after a worker crash | Done |
 | 2 | Find and edit files, with an eval suite and hidden tests | In progress |
 | 3 | `run_command` tool, with each command approved by the user through a Temporal Update ([ADR 0001](docs/adr/0001-commands-need-approval.md)) | Done |
-| 4 | Token, time and cost logging, and context trimming. Runs have no step limit, so a long run stops at Temporal's history limit (about 50 MB) until trimming lands. | Planned |
+| 4 | Token, time and cost logging, and context trimming. Runs have no step limit, so a long run stops at Temporal's history limit (about 50 MB) until trimming lands. | In progress |
 | 5 | Routing between local and cloud models | Planned |
 | 6 | Configuration file ingestion | Planned |
 | 7 | Questions to the user, and approval for actions other than commands | Planned |
@@ -85,6 +85,7 @@ src/harness/
   approval.py      the automatic decision and the reading of answers
   prompts.py       the system prompt and tool definitions
   tools.py         plain, testable file and command functions
+  usage.py         tokens, time and cost of a run
   git.py           runs git without programs from the project
   settings.py      .env values, kept out of os.environ
   logs.py          logging setup for the CLI and the worker
@@ -162,7 +163,7 @@ Then run the smoke set in another terminal. Commands in eval runs are approved a
 invoke evals --model local-qwen3.5 --trials 3
 ```
 
-Each trial is one run of the agent on a fresh copy of the fixture. Results are appended to `evals/results.jsonl`, one JSON line per trial, with the failure reasons. The command exits with 1 if any trial fails. A failed run keeps its working copy in a `agent-eval-*` folder under `%TEMP%`, so you can read its diff.
+Each trial is one run of the agent on a fresh copy of the fixture. Results are appended to `evals/results.jsonl`, one JSON line per trial, with the failure reasons and the tokens, time and cost. The command exits with 1 if any trial fails. A failed run keeps its working copy in a `agent-eval-*` folder under `%TEMP%`, so you can read its diff.
 
 To add a case, create `evals/cases/smoke/<name>/` with the fixture files and a `case.json`:
 

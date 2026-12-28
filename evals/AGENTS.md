@@ -6,6 +6,7 @@ Rules for changing the evals. General Python rules are in the [root AGENTS.md](.
 
 - `python -m evals.run --model <litellm-name> --trials 3 [--cases evals/cases/<suite>]` needs the Temporal stack and `invoke worker`. It calls a model, so `invoke test` does not run it.
 - Compare batches by `batch_id`, `commit`, `dirty` and `prompt_hash` in each record. Records from before the rename have `run_id`, which `group_records` reads as the batch id. Only batches with the same `prompt_hash` compare a model change; only batches with the same model compare a prompt change.
+- `usage` holds a trial's total tokens, seconds and cost; `usage_steps` holds them per step. `null` means unknown, never 0. Both are `null` when the workflow failed, and older records lack them.
 - `evals/results*.jsonl` stay uncommitted. `results-2026-12-11.jsonl` predates those fields and has none of them.
 
 ## Cases

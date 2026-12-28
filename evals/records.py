@@ -3,8 +3,11 @@
 import hashlib
 import json
 import uuid
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
+
+from harness.usage import Usage, total_usage
 
 NO_BATCH_ID = "(none)"
 
@@ -32,6 +35,12 @@ def group_records(records: list[dict[str, Any]]) -> dict[tuple[str, str], list[d
         key = (batch, record["model"])
         groups.setdefault(key, []).append(record)
     return groups
+
+
+def usage_fields(steps: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """The total usage and the usage per step. Both are None when the workflow failed."""
+    total = None if steps is None else asdict(total_usage([Usage(**step) for step in steps]))
+    return {"usage": total, "usage_steps": steps}
 
 
 def pass_counts(records: list[dict[str, Any]]) -> dict[str, tuple[int, int]]:

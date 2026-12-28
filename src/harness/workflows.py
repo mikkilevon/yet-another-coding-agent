@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any, cast
 
@@ -13,6 +13,7 @@ from temporalio.exceptions import ActivityError
 with workflow.unsafe.imports_passed_through():
     from harness import activities, approval
     from harness.prompts import SYSTEM
+    from harness.usage import Usage
 
 TASK_QUEUE = "evals"
 RETRY = RetryPolicy(maximum_attempts=3)
@@ -89,6 +90,7 @@ class CodingAgent:
         self._always_approved: set[str] = set()
         self._pending: PendingCommand | None = None
         self._answer: approval.Answer | None = None
+        self._approval_seconds = 0.0
 
     @workflow.run
     async def run(self, run_input: RunInput) -> dict[str, Any]:
@@ -99,33 +101,42 @@ class CodingAgent:
             {"role": "user", "content": run_input.task},
         ]
         tool_calls: list[dict[str, Any]] = []
+        usage: list[Usage] = []
         step = 0
         while run_input.max_steps is None or step < run_input.max_steps:
             step += 1
-            reply = await workflow.execute_activity(
+            model_reply = await workflow.execute_activity(
                 activities.Activities.call_llm,
                 args=[run_input.model, messages],
                 start_to_close_timeout=timedelta(minutes=5),
                 heartbeat_timeout=timedelta(seconds=15),
                 retry_policy=RETRY,
             )
+            reply = model_reply.message
             messages.append(reply)
             if not reply.get("tool_calls"):
+                usage.append(model_reply.usage)
                 return {
                     "stop_reason": "answered",
                     "steps": step,
                     "answer": reply["content"],
                     "tool_calls": tool_calls,
+                    "usage": usage,
                 }
+            tools_started = workflow.time()
+            self._approval_seconds = 0.0
             for call in reply["tool_calls"]:
                 output = await self._run_tool(run_input.workspace, call)
                 tool_calls.append(tool_call_record(call["function"], output))
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": output})
+            tool_seconds = workflow.time() - tools_started - self._approval_seconds
+            usage.append(replace(model_reply.usage, tool_seconds=tool_seconds))
         return {
             "stop_reason": "step_limit",
             "steps": step,
             "answer": "step limit reached",
             "tool_calls": tool_calls,
+            "usage": usage,
         }
 
     async def _execute_command(self, workspace: str, command: str) -> str:
@@ -162,7 +173,9 @@ class CodingAgent:
     async def _ask(self, call_id: str, command: str, reason: str) -> approval.Answer:
         self._pending = PendingCommand(call_id, command, reason)
         self._answer = None
+        asked = workflow.time()
         await workflow.wait_condition(lambda: self._answer is not None)
+        self._approval_seconds += workflow.time() - asked
         answer = cast(approval.Answer, self._answer)
         self._pending = None
         self._answer = None
