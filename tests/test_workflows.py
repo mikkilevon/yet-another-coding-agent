@@ -48,7 +48,7 @@ def test_run_tool_lists_files(agent):
     coding_agent, folder = agent
     (folder / "a.py").write_text("", encoding="utf-8")
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("list_files", "{}")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("list", "{}")))
 
     assert output == "a.py"
 
@@ -57,9 +57,7 @@ def test_run_tool_reads_file(agent):
     coding_agent, folder = agent
     (folder / "a.txt").write_text("hello", encoding="utf-8")
 
-    output = asyncio.run(
-        coding_agent._run_tool(str(folder), _call("read_file", '{"path": "a.txt"}'))
-    )
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read", '{"path": "a.txt"}')))
 
     assert output == "hello"
 
@@ -67,9 +65,7 @@ def test_run_tool_reads_file(agent):
 def test_run_tool_reports_read_error_as_text(agent):
     coding_agent, folder = agent
 
-    output = asyncio.run(
-        coding_agent._run_tool(str(folder), _call("read_file", '{"path": "nope.txt"}'))
-    )
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read", '{"path": "nope.txt"}')))
 
     assert output.startswith("ERROR: no file 'nope.txt'")
 
@@ -79,7 +75,7 @@ def test_run_tool_edits_file_on_disk(agent):
     (folder / "a.txt").write_text("one two", encoding="utf-8")
     arguments = '{"path": "a.txt", "old_text": "two", "new_text": "2"}'
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit_file", arguments)))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit", arguments)))
 
     assert output == "OK: edited a.txt"
     assert (folder / "a.txt").read_text(encoding="utf-8") == "one 2"
@@ -90,7 +86,7 @@ def test_run_tool_returns_edit_error_and_leaves_file_unchanged(agent):
     (folder / "a.txt").write_text("x x", encoding="utf-8")
     arguments = '{"path": "a.txt", "old_text": "x", "new_text": "y"}'
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit_file", arguments)))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit", arguments)))
 
     assert output.startswith("ERROR: old_text must match exactly once")
     assert (folder / "a.txt").read_text(encoding="utf-8") == "x x"
@@ -104,10 +100,22 @@ def test_run_tool_rejects_unknown_tool(agent):
     assert output == "ERROR: unknown tool 'delete_file'"
 
 
+@pytest.mark.parametrize("old_name", ["list_files", "read_file", "edit_file"])
+def test_run_tool_rejects_an_old_tool_name(agent, old_name):
+    coding_agent, folder = agent
+    (folder / "a.txt").write_text("one", encoding="utf-8")
+    arguments = '{"path": "a.txt", "old_text": "one", "new_text": "two"}'
+
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call(old_name, arguments)))
+
+    assert output == f"ERROR: unknown tool '{old_name}'"
+    assert (folder / "a.txt").read_text(encoding="utf-8") == "one"
+
+
 def test_run_tool_rejects_malformed_json(agent):
     coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", "{not json")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read", "{not json")))
 
     assert output.startswith("ERROR: invalid tool call")
 
@@ -115,7 +123,7 @@ def test_run_tool_rejects_malformed_json(agent):
 def test_run_tool_rejects_arguments_that_are_not_an_object(agent):
     coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", '["a.txt"]')))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read", '["a.txt"]')))
 
     assert "arguments must be an object with string values" in output
 
@@ -123,7 +131,7 @@ def test_run_tool_rejects_arguments_that_are_not_an_object(agent):
 def test_run_tool_rejects_non_string_argument_values(agent):
     coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", '{"path": 1}')))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read", '{"path": 1}')))
 
     assert "arguments must be an object with string values" in output
 
@@ -131,7 +139,7 @@ def test_run_tool_rejects_non_string_argument_values(agent):
 def test_run_tool_rejects_missing_required_argument(agent):
     coding_agent, folder = agent
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read_file", "{}")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("read", "{}")))
 
     assert output.startswith("ERROR: invalid tool call")
 
@@ -140,26 +148,26 @@ def test_run_tool_treats_empty_arguments_as_no_arguments(agent):
     coding_agent, folder = agent
     (folder / "a.py").write_text("", encoding="utf-8")
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("list_files", "")))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("list", "")))
 
     assert output == "a.py"
 
 
 def test_tool_call_record_keeps_name_and_path():
-    record = workflows.tool_call_record(_function("read_file", '{"path": "a.py"}'), "text")
+    record = workflows.tool_call_record(_function("read", '{"path": "a.py"}'), "text")
 
-    assert record == {"name": "read_file", "path": "a.py", "command": None, "ran": False}
+    assert record == {"name": "read", "path": "a.py", "command": None, "ran": False}
 
 
 def test_tool_call_record_has_no_path_for_list_files():
-    record = workflows.tool_call_record(_function("list_files", ""), "a.py")
+    record = workflows.tool_call_record(_function("list", ""), "a.py")
 
     assert record["path"] is None
 
 
 @pytest.mark.parametrize("arguments", ["{not json", '["a.py"]', '{"path": 1}'])
 def test_tool_call_record_survives_bad_arguments(arguments):
-    record = workflows.tool_call_record(_function("read_file", arguments), "")
+    record = workflows.tool_call_record(_function("read", arguments), "")
 
     assert record["path"] is None
 
@@ -176,7 +184,7 @@ def test_tool_call_record_names_the_command_and_whether_it_ran():
 
 
 def test_file_output_that_looks_like_a_command_result_does_not_count_as_ran():
-    record = workflows.tool_call_record(_function("read_file", '{"path": "a.txt"}'), "exit code: 0")
+    record = workflows.tool_call_record(_function("read", '{"path": "a.txt"}'), "exit code: 0")
 
     assert record["ran"] is False
 
@@ -470,9 +478,9 @@ def _write(folder, *names):
 
 
 def _list(agent, **arguments):
-    """What the model reads after a list_files call with these arguments."""
+    """What the model reads after a call to the list tool with these arguments."""
     coding_agent, folder = agent
-    call = _call("list_files", json.dumps(arguments))
+    call = _call("list", json.dumps(arguments))
     return asyncio.run(coding_agent._run_tool(str(folder), call))
 
 
@@ -513,13 +521,13 @@ def test_list_files_refuses_a_path_outside_the_workspace(agent):
 def test_list_files_points_to_read_file_when_the_path_is_a_file(agent):
     _write(agent[1], "a.py")
 
-    assert _list(agent, path="a.py") == "ERROR: 'a.py' is a file. Use read_file to read it"
+    assert _list(agent, path="a.py") == "ERROR: 'a.py' is a file. Use the read tool"
 
 
 def test_list_files_hints_at_listing_when_the_folder_is_missing(agent):
     output = _list(agent, path="nope")
 
-    assert output == "ERROR: no folder 'nope'. Call list_files to see what exists"
+    assert output == "ERROR: no folder 'nope'. Call the list tool to see what exists"
 
 
 def test_list_files_hides_the_git_folder_without_a_repo(agent):
@@ -605,7 +613,7 @@ def test_list_files_does_not_run_a_program_named_in_the_project_git_config(repo_
 
 def _read(agent, path):
     coding_agent, folder = agent
-    call = _call("read_file", json.dumps({"path": path}))
+    call = _call("read", json.dumps({"path": path}))
     return asyncio.run(coding_agent._run_tool(str(folder), call))
 
 
@@ -623,7 +631,7 @@ def test_edit_file_gets_close_matches_too(repo_agent):
     _write(folder, "src/cart.py")
     arguments = json.dumps({"path": "cart.py", "old_text": "x", "new_text": "y"})
 
-    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit_file", arguments)))
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit", arguments)))
 
     assert output == "ERROR: no file 'cart.py'. Close matches:\nsrc/cart.py"
 
@@ -651,14 +659,16 @@ def test_close_matches_leave_out_deleted_files(repo_agent):
     (repo_agent[1] / "src" / "cart.py").unlink()
 
     assert _read(repo_agent, "cart.py") == (
-        "ERROR: no file 'cart.py'. Call list_files to see what exists"
+        "ERROR: no file 'cart.py'. Call the list tool to see what exists"
     )
 
 
 def test_a_mistyped_path_without_a_repo_gets_only_the_hint(agent):
     _write(agent[1], "src/cart.py")
 
-    assert _read(agent, "cart.py") == "ERROR: no file 'cart.py'. Call list_files to see what exists"
+    assert (
+        _read(agent, "cart.py") == "ERROR: no file 'cart.py'. Call the list tool to see what exists"
+    )
 
 
 def test_list_files_shows_the_contents_of_a_nested_repo(repo_agent):
@@ -668,7 +678,7 @@ def test_list_files_shows_the_contents_of_a_nested_repo(repo_agent):
     assert _list(repo_agent, path="vendor") == "vendor/dep/"
     assert _list(repo_agent, path="vendor/dep") == "vendor/dep/x.py"
     assert _list(repo_agent, path="dep") == "ERROR: no folder 'dep'. Close matches:\nvendor/dep/"
-    assert _read(repo_agent, "dep") == "ERROR: no file 'dep'. Call list_files to see what exists"
+    assert _read(repo_agent, "dep") == "ERROR: no file 'dep'. Call the list tool to see what exists"
 
 
 def test_list_files_reports_a_folder_it_may_not_read(agent, monkeypatch):
