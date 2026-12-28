@@ -155,6 +155,57 @@ def test_run_tool_rejects_non_string_argument_values(agent):
     assert "arguments must be an object with string values" in output
 
 
+def _read_part(agent, **arguments):
+    """What the model reads for lines of a file with the lines one, two and three."""
+    coding_agent, folder = agent
+    (folder / "a.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    call = _call("read", json.dumps({"path": "a.txt", **arguments}))
+    return asyncio.run(coding_agent._run_tool(str(folder), call))
+
+
+@pytest.mark.parametrize(("offset", "limit"), [(2, 1), ("2", "1"), ("02", 1)])
+def test_read_accepts_whole_numbers_and_numeric_strings(agent, offset, limit):
+    assert _read_part(agent, offset=offset, limit=limit) == "[lines 2-2 of 3, next offset 3]\ntwo"
+
+
+def test_read_treats_null_offset_and_limit_as_not_given(agent):
+    assert _read_part(agent, offset=None, limit=None) == "one\ntwo\nthree\n"
+
+
+@pytest.mark.parametrize("name", ["offset", "limit"])
+@pytest.mark.parametrize(
+    "value", [0, -1, "0", "-1", "two", "", "1.0", "1_0", "\u00b2", 1.0, 1.5, True, False, [1], {}]
+)
+def test_read_rejects_anything_but_a_whole_number_from_1(agent, name, value):
+    output = _read_part(agent, **{name: value})
+
+    assert output.startswith("ERROR: invalid tool call")
+    assert f"{name} must be a whole number of at least 1" in output
+
+
+def test_read_reports_an_offset_past_the_end(agent):
+    output = _read_part(agent, offset=4)
+
+    assert output == "ERROR: offset 4 is past the end of 'a.txt', which has 3 lines"
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("list", {"path": 1}),
+        ("list", {"path": "", "offset": 1}),
+        ("edit", {"path": "a.txt", "old_text": 1, "new_text": "2"}),
+        ("run_command", {"command": 1, "reason": "x"}),
+    ],
+)
+def test_run_tool_takes_numbers_only_where_the_schema_has_them(agent, tool, arguments):
+    coding_agent, folder = agent
+
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call(tool, json.dumps(arguments))))
+
+    assert "arguments must be an object with string values" in output
+
+
 def test_run_tool_rejects_missing_required_argument(agent):
     coding_agent, folder = agent
 

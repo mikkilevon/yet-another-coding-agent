@@ -12,7 +12,7 @@ from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     from harness import activities, approval
-    from harness.prompts import SYSTEM
+    from harness.prompts import INTEGER_PARAMETERS, SYSTEM
     from harness.usage import Usage
 
 TASK_QUEUE = "evals"
@@ -56,6 +56,36 @@ def _arguments(function: dict[str, Any]) -> dict[str, Any] | None:
     except ValueError:
         return None
     return args if isinstance(args, dict) else None
+
+
+def _whole_number(name: str, value: object) -> int:
+    """An integer argument. Small models send "90" for 90. A bool is an int in Python, not here."""
+    is_digits = isinstance(value, str) and value.isascii() and value.isdecimal()
+    is_integer = isinstance(value, int) and not isinstance(value, bool)
+    number = int(cast(str | int, value)) if is_digits or is_integer else 0
+    if number < 1:
+        raise ValueError(f"{name} must be a whole number of at least 1, got {value!r}")
+    return number
+
+
+def _checked_arguments(tool_name: str, arguments: str) -> dict[str, Any]:
+    """The arguments the model gave: strings, or integers where the tool's schema has them."""
+    args = json.loads(arguments or "{}")
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object with string values")
+    integer_names = INTEGER_PARAMETERS.get(tool_name, set())
+    checked: dict[str, Any] = {}
+    for name, value in args.items():
+        # Models send null for an optional argument they leave out.
+        if value is None:
+            continue
+        if name in integer_names:
+            checked[name] = _whole_number(name, value)
+        elif isinstance(value, str):
+            checked[name] = value
+        else:
+            raise ValueError("arguments must be an object with string values")
+    return checked
 
 
 def tool_call_record(function: dict[str, Any], output: str) -> dict[str, Any]:
@@ -199,12 +229,7 @@ class CodingAgent:
         function = call["function"]
         name = function["name"]
         try:
-            args = json.loads(function["arguments"] or "{}")
-            if isinstance(args, dict):
-                # Models send null for an optional argument they leave out.
-                args = {key: value for key, value in args.items() if value is not None}
-            if not isinstance(args, dict) or not all(isinstance(v, str) for v in args.values()):
-                raise ValueError("arguments must be an object with string values")
+            args = _checked_arguments(name, function["arguments"])
             if name == "run_command":
                 return await self._run_command_tool(workspace, call["id"], args)
             if name == "list":
@@ -213,7 +238,11 @@ class CodingAgent:
                 )
             if name == "read":
                 return await _file_activity(
-                    activities.Activities.read_file, workspace, args["path"]
+                    activities.Activities.read_file,
+                    workspace,
+                    args["path"],
+                    args.get("offset", 1),
+                    args.get("limit"),
                 )
             if name == "edit":
                 path = args["path"]

@@ -210,16 +210,55 @@ def existing_file(root: Path, path: str) -> Path:
     return target
 
 
-def read_file(root: Path, path: str) -> str:
-    text = existing_file(root, path).read_text(encoding="utf-8")
-    if len(text) > MAX_CHARS:
-        return text[:MAX_CHARS] + "\n[truncated]"
-    return text
-
-
 def to_lf(text: str) -> str:
     """The text as read_file shows it: every line ending is LF, also a lone CR."""
     return LINE_ENDING.sub("\n", text)
+
+
+def _lines_that_fit(lines: list[str]) -> int:
+    """How many whole lines from the start fit in MAX_CHARS, joined by LF. At least one."""
+    size = -1  # The first line has no LF before it.
+    for count, line in enumerate(lines):
+        size += 1 + len(line)
+        if size > MAX_CHARS:
+            return max(count, 1)
+    return len(lines)
+
+
+def format_page(lines: list[str], offset: int, limit: int | None) -> str:
+    """Part of a file from line offset, after a header that says which part it is.
+
+    MAX_CHARS caps the lines, not the header. A line over the cap is a page of its own, cut short.
+    """
+    wanted = lines[offset - 1 :][:limit]
+    shown = wanted[: _lines_that_fit(wanted)]
+    last = offset + len(shown) - 1
+    header = [f"lines {offset}-{last} of {len(lines)}"]
+    text = "\n".join(shown)
+    if len(text) > MAX_CHARS:
+        header.append(f"line {offset} cut to {MAX_CHARS} of its {len(text)} characters")
+    if last < len(lines):
+        header.append(f"next offset {last + 1}")
+    return f"[{', '.join(header)}]\n{text[:MAX_CHARS]}"
+
+
+def read_file(root: Path, path: str, offset: int = 1, limit: int | None = None) -> str:
+    """The whole file, or the page of it that starts at line offset. Both numbers are 1 or more."""
+    try:
+        text = to_lf(existing_file(root, path).read_bytes().decode("utf-8"))
+    except UnicodeDecodeError as error:
+        raise ValueError(
+            f"'{path}' is not UTF-8 text, so the read tool cannot show it. Continue without it"
+        ) from error
+    # Not splitlines(), which also splits on characters that the edit errors do not count as lines.
+    lines = text.removesuffix("\n").split("\n") if text else []
+    if offset > max(len(lines), 1):
+        count = f"{len(lines)} {'line' if len(lines) == 1 else 'lines'}"
+        raise ValueError(f"offset {offset} is past the end of '{path}', which has {count}")
+    is_whole = offset == 1 and (limit is None or limit >= len(lines))
+    if is_whole and len(text.removesuffix("\n")) <= MAX_CHARS:
+        return text
+    return format_page(lines, offset, limit)
 
 
 def main_line_ending(content: str) -> str:

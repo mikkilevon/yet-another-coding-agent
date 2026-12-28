@@ -14,6 +14,11 @@ def test_tool_schemas_require_their_parameters():
     assert by_name["list"]["required"] == []
     assert by_name["list"]["properties"] == {"path": {"type": "string"}}
     assert by_name["read"]["required"] == ["path"]
+    assert by_name["read"]["properties"] == {
+        "path": {"type": "string"},
+        "offset": {"type": "integer"},
+        "limit": {"type": "integer"},
+    }
     assert by_name["edit"]["required"] == ["path", "old_text", "new_text"]
     assert by_name["run_command"]["required"] == ["command", "reason"]
 
@@ -35,4 +40,4 @@ def test_prompt_hash_matches_the_recorded_windows_batches():
     """A deliberate prompt or tool change updates this hash. Run the evals before and after it."""
     windows_tools = [*prompts.TOOLS[:-1], prompts.run_command_tool("win32")]
 
-    assert prompt_hash(prompts.SYSTEM, windows_tools) == "41933edd0824"
+    assert prompt_hash(prompts.SYSTEM, windows_tools) == "84d4325fb009"
