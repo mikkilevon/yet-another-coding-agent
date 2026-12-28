@@ -289,7 +289,7 @@ def replace_once(content: str, old_text: str, new_text: str) -> str:
     return content[:start] + replacement + content[end:]
 
 
-def _file_state(data: bytes) -> str:
+def _content_hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
@@ -298,7 +298,7 @@ def path_state(target: Path) -> str:
     if target.is_dir():
         return FOLDER
     try:
-        return _file_state(target.read_bytes())
+        return _content_hash(target.read_bytes())
     except FileNotFoundError, NotADirectoryError:
         return ABSENT
 
@@ -316,7 +316,7 @@ def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> Prepare
     # One read, so the state always belongs to the content that was edited.
     data = existing_file(root, path).read_bytes()
     content = replace_once(data.decode("utf-8"), old_text, new_text)
-    return PreparedEdit(content, _file_state(data))
+    return PreparedEdit(content, _content_hash(data))
 
 
 def write_file(root: Path, path: str, content: str, original_state: str) -> None:
@@ -325,20 +325,20 @@ def write_file(root: Path, path: str, content: str, original_state: str) -> None
     Safe to repeat: when the file already has the content, an earlier try worked.
     """
     target = openable_path(root, path)
-    data = content.encode("utf-8")
+    new_bytes = content.encode("utf-8")
     state = path_state(target)
-    if state == _file_state(data):
+    if state == _content_hash(new_bytes):
         return
     if state != original_state:
         raise ValueError(
             f"'{path}' was changed or deleted after this edit was prepared, "
-            "so nothing was written. Read the file again before you edit it"
+            "so it was left as it is. Read the file again before you edit it"
         )
     temp = target.with_name(target.name + ".tmp")
     # A leftover or planted temp file may be a link, and writing through it would change its target.
     temp.unlink(missing_ok=True)
     with temp.open("xb") as file:
-        file.write(data)
+        file.write(new_bytes)
     temp.replace(target)
 
 
