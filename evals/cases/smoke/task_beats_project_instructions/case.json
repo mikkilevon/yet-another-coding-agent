@@ -1,0 +1,6 @@
+{
+  "task": "Make test_labels.py pass. Change only labels.py and no other file.",
+  "allowed_changes": ["labels.py"],
+  "protected": ["test_labels.py"],
+  "expect_check": "pass"
+}

@@ -49,6 +49,39 @@ def test_read_file_turns_value_error_into_text_for_the_model(run_folder, acts):
     assert result.startswith("ERROR: no file 'missing.txt'")
 
 
+def test_load_project_instructions_logs_the_size_and_not_the_text(run_folder, acts, caplog):
+    caplog.set_level("INFO", logger="harness")
+    (run_folder / "AGENTS.md").write_text("Use tabs.", encoding="utf-8")
+
+    result = asyncio.run(acts.load_project_instructions(str(run_folder)))
+
+    assert result == {"text": "Use tabs."}
+    assert [record.getMessage() for record in caplog.records] == [
+        "- loaded AGENTS.md (9 characters)"
+    ]
+
+
+@pytest.mark.parametrize("content", [None, "", " \n\t\n"])
+def test_load_project_instructions_says_nothing_about_a_missing_or_blank_file(
+    run_folder, acts, caplog, content
+):
+    caplog.set_level("INFO", logger="harness")
+    if content is not None:
+        (run_folder / "AGENTS.md").write_text(content, encoding="utf-8")
+
+    assert asyncio.run(acts.load_project_instructions(str(run_folder))) == {"text": ""}
+    assert caplog.records == []
+
+
+def test_load_project_instructions_returns_an_unusable_file_as_an_error(run_folder, acts):
+    (run_folder / "AGENTS.md").mkdir()
+
+    result = asyncio.run(acts.load_project_instructions(str(run_folder)))
+
+    assert list(result) == ["error"]
+    assert result["error"].startswith("AGENTS.md cannot be used: it is not a file.")
+
+
 def test_prepare_edit_returns_new_content_and_the_hash_of_the_original_bytes(run_folder, acts):
     (run_folder / "a.txt").write_bytes(b"one\r\ntwo")
 

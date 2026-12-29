@@ -33,7 +33,7 @@ from evals.grading import (
 )
 from evals.judge import JUDGE_MODEL, ask_judge
 from evals.records import group_records, new_batch_id, pass_counts, prompt_hash, usage_fields
-from harness.prompts import SYSTEM, TOOLS
+from harness.prompts import TOOLS, fixed_wording
 from harness.settings import Settings, load_settings
 from harness.workflows import TASK_QUEUE, CodingAgent, RunInput
 
@@ -69,7 +69,7 @@ def run_info_for() -> dict[str, Any]:
         "batch_id": new_batch_id(),
         "commit": commit,
         "dirty": dirty,
-        "prompt_hash": prompt_hash(SYSTEM, TOOLS),
+        "prompt_hash": prompt_hash(fixed_wording(), TOOLS),
     }
 
 

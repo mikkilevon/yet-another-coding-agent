@@ -236,6 +236,16 @@ def test_grade_fails_when_the_run_did_not_finish():
     assert failures == ["run did not finish"]
 
 
+def test_grade_names_unusable_project_instructions_as_the_cause():
+    case = _case()
+    files = {"a.py": b"x"}
+
+    failures = _grade(case, files, files, stop_reason="bad_project_instructions")
+
+    assert "AGENTS.md could not be used (bad_project_instructions)" in failures
+    assert "run did not finish" not in failures
+
+
 def test_grade_names_the_step_limit_when_the_run_stopped_there():
     files = {"mathlib.py": b"x"}
     case = _case(allowed_changes=())

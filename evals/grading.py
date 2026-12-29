@@ -158,8 +158,8 @@ def grade(
 ) -> list[str]:
     """Return the reasons the run failed. An empty list means it passed.
 
-    stop_reason is "answered" or "step_limit". judge_outcome is the judge's verdict on
-    case.judge, or the error that stopped it.
+    stop_reason is "answered", "step_limit" or "bad_project_instructions". judge_outcome is the
+    judge's verdict on case.judge, or the error that stopped it.
     """
     failures = []
     for path in sorted(changed_paths(before, after) - set(case.allowed_changes)):
@@ -182,6 +182,8 @@ def grade(
 def _stop_failures(stop_reason: str, max_steps: int | None) -> list[str]:
     if stop_reason == "step_limit":
         return [f"step limit ({max_steps}) reached"]
+    if stop_reason == "bad_project_instructions":
+        return ["AGENTS.md could not be used (bad_project_instructions)"]
     if stop_reason != "answered":
         return ["run did not finish"]
     return []

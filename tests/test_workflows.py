@@ -10,6 +10,7 @@ import pytest
 from temporalio.exceptions import ActivityError
 
 from harness import activities, tools, workflows
+from harness.prompts import SYSTEM
 from harness.settings import Settings
 from harness.usage import ModelReply, Usage
 from harness.workflows import RunInput
@@ -547,6 +548,94 @@ def test_a_run_that_stops_at_the_step_limit_still_returns_usage(agent, script):
 
     assert result["stop_reason"] == "step_limit"
     assert result["usage_steps"] == [Usage(100, 10, 2.0, COMMAND_SECONDS, 0.25)]
+
+
+def _system_and_task(seen: list[dict]) -> tuple[str, str]:
+    system, task = seen[:2]
+    assert (system["role"], task["role"]) == ("system", "user")
+    return system["content"], task["content"]
+
+
+@pytest.mark.parametrize("content", [None, "", " \n\t\n"], ids=["missing", "empty", "blank"])
+def test_a_run_without_project_instructions_gets_only_the_fixed_prompt(agent, script, content):
+    coding_agent, folder = agent
+    if content is not None:
+        (folder / "AGENTS.md").write_text(content, encoding="utf-8")
+    script.replies = [_reply("done")]
+
+    result = _run(coding_agent, folder)
+
+    assert _system_and_task(script.seen_by_model[0]) == (SYSTEM, "do it")
+    assert result["stop_reason"] == "answered"
+
+
+@pytest.mark.parametrize("length", [100, 8001, 30_000])
+def test_all_of_agents_md_is_in_the_system_message(agent, script, length):
+    coding_agent, folder = agent
+    text = "Start here. " + "x" * length + " The last rule."
+    (folder / "AGENTS.md").write_text(text, encoding="utf-8")
+    script.replies = [_reply("done")]
+
+    _run(coding_agent, folder)
+
+    system, task = _system_and_task(script.seen_by_model[0])
+    assert system.startswith(SYSTEM)
+    assert f"<project_instructions>\n{text}\n</project_instructions>" in system
+    assert task == "do it"
+
+
+def test_agents_md_is_read_once_so_an_edit_applies_from_the_next_run(agent, script, monkeypatch):
+    coding_agent, folder = agent
+    (folder / "AGENTS.md").write_text("Use tabs.", encoding="utf-8")
+    edit = '{"path": "AGENTS.md", "old_text": "tabs", "new_text": "spaces"}'
+    script.replies = [_reply(tool_name="edit", arguments=edit), _reply("done")]
+    run_inline = workflows._file_activity
+    loads = []
+
+    async def count_loads(fn, *args):
+        if fn is activities.Activities.load_project_instructions:
+            loads.append(args)
+        return await run_inline(fn, *args)
+
+    monkeypatch.setattr(workflows, "_file_activity", count_loads)
+
+    _run(coding_agent, folder)
+
+    assert (folder / "AGENTS.md").read_text(encoding="utf-8") == "Use spaces."
+    assert len(loads) == 1
+    first, second = (seen[0]["content"] for seen in script.seen_by_model)
+    assert "Use tabs." in first
+    assert second == first
+
+
+def _assert_stops_before_the_model(agent, script, problem):
+    coding_agent, folder = agent
+
+    result = _run(coding_agent, folder)
+
+    assert script.seen_by_model == []
+    assert result["stop_reason"] == "bad_project_instructions"
+    assert result["answer"].startswith(f"AGENTS.md cannot be used: {problem}")
+    assert (result["steps"], result["tool_calls"], result["usage_steps"]) == (0, [], [])
+
+
+def test_agents_md_that_is_not_utf_8_ends_the_run(agent, script):
+    (agent[1] / "AGENTS.md").write_bytes(b"caf\xe9")
+
+    _assert_stops_before_the_model(agent, script, "it is not UTF-8 text")
+
+
+def test_a_folder_named_agents_md_ends_the_run(agent, script):
+    (agent[1] / "AGENTS.md").mkdir()
+
+    _assert_stops_before_the_model(agent, script, "it is not a file")
+
+
+def test_agents_md_that_links_outside_ends_the_run(agent, script, tmp_path, make_symlink):
+    (tmp_path / "secret.txt").write_text("private", encoding="utf-8")
+    make_symlink(agent[1] / "AGENTS.md", tmp_path / "secret.txt")
+
+    _assert_stops_before_the_model(agent, script, "it leads outside the workspace")
 
 
 def test_validator_rejects_an_answer_when_nothing_is_pending(agent):
