@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable
 from difflib import SequenceMatcher, get_close_matches
+from fnmatch import fnmatchcase
 from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -12,6 +13,22 @@ MAX_CHARS = 4000
 MAX_MATCHES = 5
 # How alike two names must be, from 0 to 1. Lower values suggest unrelated files.
 NAME_SIMILARITY = 0.75
+# Files and folders the file tools may not open, in lower case. Matched on every part of a path.
+BLOCKED_NAME_PATTERNS = (
+    ".git",
+    ".env*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ecdsa_sk",
+    "id_ed25519",
+    "id_ed25519_sk",
+)
+UNBLOCKED_NAME = ".env.example"
 LINE_ENDING = re.compile(r"\r\n|\r|\n")
 
 
@@ -29,6 +46,42 @@ def safe_path(root: Path, path: str) -> Path:
     target = (root / path).resolve()
     if not target.is_relative_to(root):
         raise ValueError(f"'{path}' is outside the workspace")
+    return target
+
+
+def _is_blocked_name(name: str) -> bool:
+    """Whether one part of a path is off limits. Ignores case."""
+    lower = name.lower()
+    # Windows opens .env for ".env.", ".env " and ".env::$DATA" too.
+    spellings = {lower, lower.partition(":")[0].rstrip(". ")}
+    return any(
+        spelling != UNBLOCKED_NAME and fnmatchcase(spelling, pattern)
+        for spelling in spellings
+        for pattern in BLOCKED_NAME_PATTERNS
+    )
+
+
+def _names_in_workspace(root: Path, path: Path) -> tuple[str, ...]:
+    """The parts of the path below the workspace, whose own folders may have any name."""
+    for base in (root, root.resolve()):
+        if path.is_relative_to(base):
+            return path.relative_to(base).parts
+    # An absolute path that reaches the workspace by another name. Checking too much is safe.
+    return path.parts
+
+
+def openable_path(root: Path, path: str) -> Path:
+    """safe_path for a file tool that opens the file: also refuses git data, .env and key files.
+
+    Checks the path as given and the resolved one, so a symlink is refused at either end.
+    """
+    target = safe_path(root, path)
+    names = _names_in_workspace(root, root / path) + _names_in_workspace(root, target)
+    if any(_is_blocked_name(name) for name in names):
+        raise ValueError(
+            f"the file tools may not open '{path}'. "
+            "Git data, .env files and private keys are off limits. Continue without it"
+        )
     return target
 
 
@@ -144,7 +197,7 @@ def missing_path_text(root: Path, error: MissingPathError, git_files: list[str])
 
 
 def existing_file(root: Path, path: str) -> Path:
-    target = safe_path(root, path)
+    target = openable_path(root, path)
     if not target.is_file():
         raise MissingPathError(path, "file")
     return target
@@ -202,9 +255,12 @@ def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> str:
 
 def write_file(root: Path, path: str, content: str) -> None:
     """Safe to repeat: writing the same content twice gives the same result."""
-    target = safe_path(root, path)
+    target = openable_path(root, path)
     temp = target.with_name(target.name + ".tmp")
-    temp.write_text(content, encoding="utf-8", newline="")
+    # A leftover or planted temp file may be a link, and writing through it would change its target.
+    temp.unlink(missing_ok=True)
+    with temp.open("x", encoding="utf-8", newline="") as file:
+        file.write(content)
     temp.replace(target)
 
 

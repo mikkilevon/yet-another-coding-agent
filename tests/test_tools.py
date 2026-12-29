@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from harness import tools
@@ -291,3 +293,158 @@ def test_read_file_shows_crlf_as_lf(tmp_path):
     (tmp_path / "a.txt").write_bytes(b"one\r\ntwo\r\n")
 
     assert tools.read_file(tmp_path, "a.txt") == "one\ntwo\n"
+
+
+BLOCKED_PATHS = [
+    ".git/config",
+    ".git/hooks/pre-commit",
+    ".env",
+    ".env.local",
+    ".envrc",
+    "server.pem",
+    "server.key",
+    "server.p12",
+    "server.pfx",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ecdsa_sk",
+    "id_ed25519",
+    "id_ed25519_sk",
+]
+# Other names that Windows opens the same file for.
+WINDOWS_SPELLINGS = [
+    ".env.",
+    ".env ",
+    ".env. .",
+    ".env::$DATA",
+    "server.key.",
+    ".git./config",
+    ".git::$INDEX_ALLOCATION/config",
+]
+
+
+def _assert_refused_and_unchanged(root, path, target):
+    """No file tool opens the path, and target still holds "SECRET=1"."""
+    for call in (
+        lambda: tools.read_file(root, path),
+        lambda: tools.prepare_edit(root, path, "SECRET=1", "x"),
+        lambda: tools.write_file(root, path, "x"),
+    ):
+        with pytest.raises(ValueError, match="file tools may not open") as caught:
+            call()
+        assert f"'{path}'" in str(caught.value)
+    assert target.read_text(encoding="utf-8") == "SECRET=1"
+
+
+def _secret_file(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("SECRET=1", encoding="utf-8")
+    return path
+
+
+def _symlink(link, target):
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1314:
+            pytest.skip("Windows refuses symlinks without the privilege or Developer Mode")
+        raise
+
+
+@pytest.mark.parametrize("folder", ["", "deep/er/"])
+@pytest.mark.parametrize("path", BLOCKED_PATHS)
+def test_file_tools_refuse_a_blocked_path_in_any_folder_and_case(tmp_path, folder, path):
+    for spelling in (folder + path, folder + path.upper()):
+        _assert_refused_and_unchanged(tmp_path, spelling, _secret_file(tmp_path / spelling))
+
+
+@pytest.mark.parametrize("path", WINDOWS_SPELLINGS)
+def test_file_tools_refuse_other_windows_spellings(tmp_path, path):
+    target = _secret_file(tmp_path / path.replace("::$INDEX_ALLOCATION", ""))
+
+    _assert_refused_and_unchanged(tmp_path, path, target)
+
+
+@pytest.mark.parametrize("path", [".env", ".env.::$DATA", *WINDOWS_SPELLINGS])
+def test_write_file_does_not_create_a_blocked_file(tmp_path, path):
+    with pytest.raises(ValueError, match="file tools may not open"):
+        tools.write_file(tmp_path, path, "x")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("path", BLOCKED_PATHS)
+def test_file_tools_refuse_a_symlink_to_a_blocked_file(tmp_path, path):
+    target = _secret_file(tmp_path / "deep" / path)
+    _symlink(tmp_path / "notes.txt", target)
+
+    _assert_refused_and_unchanged(tmp_path, "notes.txt", target)
+
+
+def test_file_tools_refuse_a_blocked_name_that_links_to_an_ordinary_file(tmp_path):
+    target = _secret_file(tmp_path / "notes.txt")
+    _symlink(tmp_path / ".env", target)
+
+    _assert_refused_and_unchanged(tmp_path, ".env", target)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist only on Windows")
+@pytest.mark.parametrize(("link", "folder"), [("notes", ".git"), (".git", "notes")])
+def test_file_tools_refuse_a_junction_to_or_from_a_blocked_name(tmp_path, link, folder):
+    """A junction needs no privilege, so this runs where Windows refuses symlinks."""
+    import _winapi
+
+    target = _secret_file(tmp_path / folder / "config")
+    _winapi.CreateJunction(str(tmp_path / folder), str(tmp_path / link))
+
+    _assert_refused_and_unchanged(tmp_path, f"{link}/config", target)
+
+
+def test_write_file_does_not_write_through_a_link_at_its_temp_path(tmp_path):
+    secret = _secret_file(tmp_path / ".env")
+    (tmp_path / "a.txt.tmp").hardlink_to(secret)
+
+    tools.write_file(tmp_path, "a.txt", "new")
+
+    assert secret.read_text(encoding="utf-8") == "SECRET=1"
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "new"
+
+
+def test_file_tools_refuse_a_blocked_absolute_path(tmp_path):
+    target = _secret_file(tmp_path / ".env")
+
+    _assert_refused_and_unchanged(tmp_path, str(target), target)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".env.example",
+        ".ENV.EXAMPLE",
+        ".gitignore",
+        ".github/ci.yml",
+        "id_utils.py",
+        "id_rsa.pub",
+        "env.py",
+        "keys.py",
+    ],
+)
+def test_file_tools_open_names_that_only_look_blocked(tmp_path, path):
+    target = tmp_path / path
+    target.parent.mkdir(exist_ok=True)
+    target.write_text("old", encoding="utf-8")
+
+    assert tools.read_file(tmp_path, path) == "old"
+    tools.write_file(tmp_path, path, tools.prepare_edit(tmp_path, path, "old", "new"))
+
+    assert target.read_text(encoding="utf-8") == "new"
+
+
+def test_file_tools_work_in_a_workspace_below_a_blocked_name(tmp_path):
+    root = tmp_path / ".git" / "worktree"
+    root.mkdir(parents=True)
+    (root / "a.txt").write_text("hello", encoding="utf-8")
+
+    assert tools.read_file(root, "a.txt") == "hello"
+    assert tools.read_file(root, str(root / "a.txt")) == "hello"
