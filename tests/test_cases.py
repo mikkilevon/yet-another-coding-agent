@@ -2,7 +2,9 @@ from pathlib import Path
 
 import pytest
 
+from evals.fixtures import prepare_workdir
 from evals.grading import grade, load_case, snapshot
+from evals.run import run_check
 from harness.tools import MAX_CHARS
 
 CASES_ROOT = Path(__file__).parent.parent / "evals" / "cases"
@@ -49,3 +51,22 @@ def test_read_long_file_needs_the_part_past_the_first_page():
     assert text.index('"Utrecht"') > MAX_CHARS
     assert failures("The dock code is GG-8736.") == []
     assert failures("The file is cut off before Utrecht.") == ["answer does not contain 'GG-8736'"]
+
+
+def test_create_new_file_needs_the_file_in_the_new_folder(tmp_path):
+    case_dir = CASES_ROOT / "smoke" / "create_new_file"
+    case = load_case(case_dir)
+    workdir = tmp_path / "repo"
+    prepare_workdir(case_dir, workdir)
+    before = snapshot(workdir)
+
+    def failures():
+        after = snapshot(workdir)
+        return grade(case, before, after, run_check(workdir), "Done.", "answered", None, [], None)
+
+    assert failures() == ["check failed: expected it to pass"]
+    (workdir / "shipping").mkdir()
+    (workdir / "shipping" / "cost.py").write_text(
+        "def shipping_cost(weight_kg):\n    return 5 if weight_kg <= 2 else 9\n", encoding="utf-8"
+    )
+    assert failures() == []
