@@ -21,8 +21,14 @@ SYSTEM = (
 
 
 def _function(
-    name: str, description: str, *params: str, optional: tuple[str, ...] = ()
+    name: str,
+    description: str,
+    *params: str,
+    optional: tuple[str, ...] = (),
+    optional_integers: tuple[str, ...] = (),
 ) -> dict[str, Any]:
+    strings = {param: {"type": "string"} for param in (*params, *optional)}
+    integers = {param: {"type": "integer"} for param in optional_integers}
     return {
         "type": "function",
         "function": {
@@ -30,7 +36,7 @@ def _function(
             "description": description,
             "parameters": {
                 "type": "object",
-                "properties": {p: {"type": "string"} for p in (*params, *optional)},
+                "properties": strings | integers,
                 "required": list(params),
             },
         },
@@ -54,7 +60,14 @@ TOOLS = [
         "which is also the default. Folders end in /. Files ignored by git are hidden.",
         optional=("path",),
     ),
-    _function("read", "Read a file. Path is relative to the workspace.", "path"),
+    _function(
+        "read",
+        "Read a file. Path is relative to the workspace. A long file is shown in parts: the first "
+        "line then names the lines shown and the next offset. To read on, call again with that "
+        "offset. offset is the first line to show, from 1. limit is the number of lines.",
+        "path",
+        optional_integers=("offset", "limit"),
+    ),
     _function(
         "edit",
         "Replace text old_text, which must occur exactly once, with new_text, on file at path.",
@@ -64,3 +77,12 @@ TOOLS = [
     ),
     run_command_tool(sys.platform),
 ]
+
+INTEGER_PARAMETERS = {
+    tool["function"]["name"]: {
+        name
+        for name, schema in tool["function"]["parameters"]["properties"].items()
+        if schema["type"] == "integer"
+    }
+    for tool in TOOLS
+}

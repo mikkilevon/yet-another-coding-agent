@@ -189,9 +189,11 @@ class Activities:
             return await _error_text(Path(workspace), error)
 
     @activity.defn
-    async def read_file(self, workspace: str, path: str) -> str:
+    async def read_file(
+        self, workspace: str, path: str, offset: int = 1, limit: int | None = None
+    ) -> str:
         try:
-            return tools.read_file(Path(workspace), path)
+            return tools.read_file(Path(workspace), path, offset, limit)
         except ValueError as error:
             return await _error_text(Path(workspace), error)
 

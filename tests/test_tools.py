@@ -1,3 +1,4 @@
+import re
 import sys
 
 import pytest
@@ -113,10 +114,111 @@ def test_read_file_keeps_text_of_exactly_max_chars(tmp_path):
     assert tools.read_file(tmp_path, "a.txt") == "x" * tools.MAX_CHARS
 
 
-def test_read_file_truncates_longer_text(tmp_path):
-    (tmp_path / "a.txt").write_text("x" * (tools.MAX_CHARS + 1), encoding="utf-8")
+NUMBERED_LINES = [f"{number:03} {'x' * 95}" for number in range(1, 101)]
 
-    assert tools.read_file(tmp_path, "a.txt") == "x" * tools.MAX_CHARS + "\n[truncated]"
+
+@pytest.mark.parametrize(
+    ("offset", "limit", "header", "shown"),
+    [
+        (1, None, "[lines 1-40 of 100, next offset 41]", NUMBERED_LINES[:40]),
+        (41, None, "[lines 41-80 of 100, next offset 81]", NUMBERED_LINES[40:80]),
+        (81, None, "[lines 81-100 of 100]", NUMBERED_LINES[80:]),
+        (5, 2, "[lines 5-6 of 100, next offset 7]", NUMBERED_LINES[4:6]),
+        (99, 50, "[lines 99-100 of 100]", NUMBERED_LINES[98:]),
+        # The cap holds for a larger limit too.
+        (1, 90, "[lines 1-40 of 100, next offset 41]", NUMBERED_LINES[:40]),
+    ],
+)
+def test_read_file_shows_part_of_a_long_file(tmp_path, offset, limit, header, shown):
+    (tmp_path / "a.txt").write_text("\n".join(NUMBERED_LINES) + "\n", encoding="utf-8")
+
+    assert tools.read_file(tmp_path, "a.txt", offset, limit) == "\n".join([header, *shown])
+
+
+def test_read_file_has_no_header_when_the_limit_covers_the_whole_file(tmp_path):
+    (tmp_path / "a.txt").write_text("one\ntwo\n", encoding="utf-8")
+
+    assert tools.read_file(tmp_path, "a.txt", 1, 2) == "one\ntwo\n"
+
+
+def test_read_file_returns_nothing_for_an_empty_file(tmp_path):
+    (tmp_path / "a.txt").write_text("", encoding="utf-8")
+
+    assert tools.read_file(tmp_path, "a.txt") == ""
+
+
+@pytest.mark.parametrize(
+    ("content", "offset", "found"),
+    [
+        ("one\ntwo\n", 3, "offset 3 is past the end of 'a.txt', which has 2 lines"),
+        ("one", 2, "offset 2 is past the end of 'a.txt', which has 1 line"),
+        ("", 2, "offset 2 is past the end of 'a.txt', which has 0 lines"),
+    ],
+)
+def test_read_file_rejects_an_offset_past_the_end(tmp_path, content, offset, found):
+    (tmp_path / "a.txt").write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=f"^{found}$"):
+        tools.read_file(tmp_path, "a.txt", offset)
+
+
+def test_read_file_cuts_a_line_over_the_cap_and_says_so(tmp_path):
+    content = "one\n" + "x" * 4001 + "\nthree\n"
+    (tmp_path / "a.txt").write_text(content, encoding="utf-8")
+
+    assert tools.read_file(tmp_path, "a.txt") == "[lines 1-1 of 3, next offset 2]\none"
+    assert tools.read_file(tmp_path, "a.txt", 2) == (
+        "[lines 2-2 of 3, line 2 cut to 4000 of its 4001 characters, next offset 3]\n" + "x" * 4000
+    )
+    assert tools.read_file(tmp_path, "a.txt", 3) == "[lines 3-3 of 3]\nthree"
+
+
+def test_read_file_cuts_a_file_of_one_line_over_the_cap(tmp_path):
+    (tmp_path / "a.txt").write_text("x" * 9000, encoding="utf-8")
+
+    assert tools.read_file(tmp_path, "a.txt") == (
+        "[lines 1-1 of 1, line 1 cut to 4000 of its 9000 characters]\n" + "x" * 4000
+    )
+
+
+def _read_by_next_offset(root, path):
+    """The lines of every page, read the way the header says."""
+    lines = []
+    offset = 1
+    while True:
+        header, *shown = tools.read_file(root, path, offset).split("\n")
+        lines += shown
+        found = re.search(r"next offset (\d+)\]$", header)
+        if found is None:
+            return lines
+        offset = int(found[1])
+
+
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n", "\r"])
+def test_following_each_next_offset_returns_every_line_once(tmp_path, line_ending):
+    # Some lines are blank, one fills a page and some have characters only splitlines() splits on.
+    lines = [f"{number}\f\x85\u2028" + "x" * (number % 7 * 40) for number in range(200)]
+    lines[50:50] = ["", "", "y" * 4000, "", "z" * 3999, ""]
+    (tmp_path / "a.txt").write_bytes((line_ending.join(lines) + line_ending).encode("utf-8"))
+
+    assert _read_by_next_offset(tmp_path, "a.txt") == lines
+
+
+def test_read_file_counts_lines_as_the_edit_errors_do(tmp_path):
+    (tmp_path / "a.txt").write_bytes("a\fb\u2028c\r\nwanted\rd\nwanted\n".encode())
+
+    with pytest.raises(ValueError, match="on lines 2, 4"):
+        tools.prepare_edit(tmp_path, "a.txt", "wanted", "x")
+
+    assert tools.read_file(tmp_path, "a.txt", 2, 1) == "[lines 2-2 of 4, next offset 3]\nwanted"
+    assert tools.read_file(tmp_path, "a.txt", 4, 1) == "[lines 4-4 of 4]\nwanted"
+
+
+def test_read_file_names_a_file_that_is_not_utf8(tmp_path):
+    (tmp_path / "a.bin").write_bytes(b"\xff\xfe\x00")
+
+    with pytest.raises(ValueError, match=r"^'a\.bin' is not UTF-8 text"):
+        tools.read_file(tmp_path, "a.bin")
 
 
 def test_read_file_rejects_missing_file(tmp_path):
