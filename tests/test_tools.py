@@ -228,3 +228,66 @@ def test_format_command_result_reports_timeout_with_partial_output():
     result = tools.format_command_result(None, "partial", timed_out=True)
 
     assert result == "TIMED OUT after 120s\npartial"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        # Most lines end in CRLF, and an LF line stays LF.
+        (b"a\nb\r\ntwo\r\nc\nd\r\n", b"a\nb\r\n2\r\n2.5\r\nc\nd\r\n"),
+        # Most lines end in LF, and a CRLF line stays CRLF.
+        (b"a\r\nb\ntwo\nc\r\nd\n", b"a\r\nb\n2\n2.5\nc\r\nd\n"),
+        # The line ending after the match is outside it.
+        (b"a\ntwo\r\nc\nd\n", b"a\n2\n2.5\r\nc\nd\n"),
+    ],
+)
+def test_prepare_edit_leaves_other_lines_of_a_mixed_file_alone(tmp_path, before, after):
+    (tmp_path / "a.txt").write_bytes(before)
+
+    result = tools.prepare_edit(tmp_path, "a.txt", "two", "2\n2.5")
+    tools.write_file(tmp_path, "a.txt", result)
+
+    assert (tmp_path / "a.txt").read_bytes() == after
+
+
+@pytest.mark.parametrize(
+    ("before", "old_text", "new_text", "after"),
+    [
+        # A match over two lines of a CRLF file.
+        (b"one\r\ntwo\r\nthree\r\n", "one\ntwo", "1\n1.5\n2", b"1\r\n1.5\r\n2\r\nthree\r\n"),
+        # LF file, and CRLF from the model counts as LF.
+        (b"one\ntwo\n", "one\r\ntwo", "1\r\n2", b"1\n2\n"),
+        # No final newline.
+        (b"one\r\ntwo", "two", "2\n3", b"one\r\n2\r\n3"),
+        (b"one\ntwo", "two", "2\n3", b"one\n2\n3"),
+        # A match that starts and ends with a line ending.
+        (b"one\r\ntwo\r\nthree\r\n", "\ntwo\n", "\n", b"one\r\nthree\r\n"),
+        # A lone CR, which read_file shows as LF.
+        (b"one\rtwo\rthree\r", "one\ntwo", "1\n2", b"1\r2\rthree\r"),
+        # No line ending to copy.
+        (b"one", "one", "1\n2", b"1\n2"),
+    ],
+)
+def test_prepare_edit_keeps_line_endings(tmp_path, before, old_text, new_text, after):
+    (tmp_path / "a.txt").write_bytes(before)
+
+    result = tools.prepare_edit(tmp_path, "a.txt", old_text, new_text)
+    tools.write_file(tmp_path, "a.txt", result)
+
+    assert (tmp_path / "a.txt").read_bytes() == after
+
+
+@pytest.mark.parametrize(
+    ("content", "count"), [(b"one\r\nthree\r\n", 0), (b"one\r\ntwo\r\none\r\ntwo\r\n", 2)]
+)
+def test_prepare_edit_rejects_zero_and_two_matches_in_a_crlf_file(tmp_path, content, count):
+    (tmp_path / "a.txt").write_bytes(content)
+
+    with pytest.raises(ValueError, match=f"matched {count} times"):
+        tools.prepare_edit(tmp_path, "a.txt", "one\ntwo", "x")
+
+
+def test_read_file_shows_crlf_as_lf(tmp_path):
+    (tmp_path / "a.txt").write_bytes(b"one\r\ntwo\r\n")
+
+    assert tools.read_file(tmp_path, "a.txt") == "one\ntwo\n"

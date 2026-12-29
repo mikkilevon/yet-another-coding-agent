@@ -1,5 +1,7 @@
 """File tools as plain functions: no Temporal, no model, easy to test."""
 
+import re
+from collections import Counter
 from collections.abc import Callable, Iterable
 from difflib import SequenceMatcher, get_close_matches
 from itertools import islice
@@ -10,6 +12,7 @@ MAX_CHARS = 4000
 MAX_MATCHES = 5
 # How alike two names must be, from 0 to 1. Lower values suggest unrelated files.
 NAME_SIMILARITY = 0.75
+LINE_ENDING = re.compile(r"\r\n|\r|\n")
 
 
 class MissingPathError(ValueError):
@@ -154,13 +157,47 @@ def read_file(root: Path, path: str) -> str:
     return text
 
 
-def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> str:
-    """Return the new file content without writing anything."""
-    content = existing_file(root, path).read_text(encoding="utf-8")
-    count = content.count(old_text) if old_text else 0
+def to_lf(text: str) -> str:
+    """The text as read_file shows it: every line ending is LF, also a lone CR."""
+    return LINE_ENDING.sub("\n", text)
+
+
+def main_line_ending(content: str) -> str:
+    """The most common line ending, the first one used on a tie, or LF when there is none."""
+    endings = Counter(LINE_ENDING.findall(content))
+    return endings.most_common(1)[0][0] if endings else "\n"
+
+
+def _index_in_original(content: str, lf_index: int) -> int:
+    """Where a position in to_lf(content) is in content. Only CRLF changes the length."""
+    index = lf_index
+    for crlf in re.finditer("\r\n", content):
+        if crlf.start() >= index:
+            break
+        index += 1
+    return index
+
+
+def replace_once(content: str, old_text: str, new_text: str) -> str:
+    """Replace the only match of old_text, and leave the rest of the content as it is.
+
+    Matches on LF. The new lines get the content's main line ending.
+    """
+    lf_content, lf_old = to_lf(content), to_lf(old_text)
+    count = lf_content.count(lf_old) if lf_old else 0
     if count != 1:
         raise ValueError(f"old_text must match exactly once, but matched {count} times")
-    return content.replace(old_text, new_text)
+    lf_start = lf_content.index(lf_old)
+    start = _index_in_original(content, lf_start)
+    end = _index_in_original(content, lf_start + len(lf_old))
+    replacement = to_lf(new_text).replace("\n", main_line_ending(content))
+    return content[:start] + replacement + content[end:]
+
+
+def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> str:
+    """Return the new file content without writing anything."""
+    content = existing_file(root, path).read_text(encoding="utf-8", newline="")
+    return replace_once(content, old_text, new_text)
 
 
 def write_file(root: Path, path: str, content: str) -> None:
