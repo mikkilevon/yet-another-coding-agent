@@ -57,6 +57,7 @@ def test_prepare_edit_returns_new_content_and_the_hash_of_the_original_bytes(run
     assert result == {
         "content": "one\r\n2",
         "original_state": "29a776bb35efe730dabb1b1d3ad74dbf80cc3e9009e168241798ea73adca3dcf",
+        "action": "edited",
     }
 
 
@@ -76,6 +77,8 @@ def test_file_activities_tell_the_model_that_a_path_is_blocked(run_folder, acts)
 
     assert read.startswith("ERROR: the file tools may not open '.env'")
     assert edit == {"error": read}
+    write = asyncio.run(acts.prepare_write(str(run_folder), ".env", "x", True))
+    assert write == {"error": read}
 
 
 def test_write_file_reports_ok_also_when_temporal_repeats_it(run_folder, acts):
@@ -83,19 +86,31 @@ def test_write_file_reports_ok_also_when_temporal_repeats_it(run_folder, acts):
 
     plan = asyncio.run(acts.prepare_edit(str(run_folder), "a.txt", "old", "new"))
 
-    write = (str(run_folder), "a.txt", plan["content"], plan["original_state"])
+    write = (str(run_folder), "a.txt", *plan.values())
     results = [asyncio.run(acts.write_file(*write)) for _ in range(2)]
 
     assert results == ["OK: edited a.txt"] * 2
     assert (run_folder / "a.txt").read_text(encoding="utf-8") == "new"
 
 
+def test_a_repeated_create_reports_ok(run_folder, acts):
+    plan = asyncio.run(acts.prepare_write(str(run_folder), "new/a.txt", "text", False))
+
+    write = (str(run_folder), "new/a.txt", *plan.values())
+    results = [asyncio.run(acts.write_file(*write)) for _ in range(2)]
+
+    assert results == ["OK: created new/a.txt"] * 2
+    assert (run_folder / "new" / "a.txt").read_text(encoding="utf-8") == "text"
+
+
 def test_write_file_returns_its_refusals_as_text_for_the_model(run_folder, acts):
     """An exception would make Temporal retry a write that can never succeed."""
-    changed = asyncio.run(acts.write_file(str(run_folder), "gone.txt", "new", "hash"))
-    outside = asyncio.run(acts.write_file(str(run_folder), "../escaped.txt", "bad", "hash"))
+    changed = asyncio.run(acts.write_file(str(run_folder), "gone.txt", "new", "hash", "edited"))
+    outside = asyncio.run(
+        acts.write_file(str(run_folder), "../escaped.txt", "bad", "hash", "edited")
+    )
 
-    assert changed.startswith("ERROR: 'gone.txt' was changed or deleted")
+    assert changed.startswith("ERROR: 'gone.txt' was created, changed or deleted")
     assert outside.startswith("ERROR: '../escaped.txt' is outside the workspace")
 
 

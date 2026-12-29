@@ -107,8 +107,49 @@ def test_run_tool_tells_the_model_when_the_file_changed_before_the_write(agent, 
 
     output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit", arguments)))
 
-    assert output.startswith("ERROR: 'a.txt' was changed or deleted")
+    assert output.startswith("ERROR: 'a.txt' was created, changed or deleted")
     assert (folder / "a.txt").read_text(encoding="utf-8") == "one two three"
+
+
+def _call_write(agent, **arguments):
+    coding_agent, folder = agent
+    call = _call("write", json.dumps({"path": "new/a.txt", "content": "text", **arguments}))
+    return asyncio.run(coding_agent._run_tool(str(folder), call))
+
+
+@pytest.mark.parametrize("not_given", [{}, *({"overwrite": v} for v in (False, "false", None))])
+def test_write_creates_a_file_and_then_refuses_to_replace_it(agent, not_given):
+    assert _call_write(agent, **not_given) == "OK: created new/a.txt"
+    assert (agent[1] / "new" / "a.txt").read_text(encoding="utf-8") == "text"
+
+    output = _call_write(agent, content="other", **not_given)
+
+    assert output.startswith("ERROR: 'new/a.txt' already exists")
+    assert (agent[1] / "new" / "a.txt").read_text(encoding="utf-8") == "text"
+
+
+@pytest.mark.parametrize("overwrite", [True, "true"])
+def test_write_with_overwrite_only_replaces(agent, overwrite):
+    assert _call_write(agent, overwrite=overwrite).startswith("ERROR: no file 'new/a.txt'")
+    _call_write(agent)
+
+    output = _call_write(agent, content="other", overwrite=overwrite)
+
+    assert output == "OK: replaced new/a.txt"
+    assert (agent[1] / "new" / "a.txt").read_text(encoding="utf-8") == "other"
+
+
+@pytest.mark.parametrize("overwrite", ["True", "yes", "", 1, 0, 1.0, [True], {}])
+def test_write_rejects_any_other_value_of_overwrite(agent, overwrite):
+    output = _call_write(agent, overwrite=overwrite)
+
+    assert "overwrite must be true or false" in output
+    assert list(agent[1].iterdir()) == []
+
+
+@pytest.mark.parametrize("missing", ["path", "content"])
+def test_write_needs_a_path_and_content(agent, missing):
+    assert _call_write(agent, **{missing: None}).startswith("ERROR: invalid tool call")
 
 
 def test_run_tool_rejects_unknown_tool(agent):
@@ -195,6 +236,7 @@ def test_read_reports_an_offset_past_the_end(agent):
         ("list", {"path": 1}, "path"),
         ("list", {"path": "", "offset": 1}, "offset"),
         ("edit", {"path": "a.txt", "old_text": 1, "new_text": "2"}, "old_text"),
+        ("write", {"path": "a.txt", "content": 1}, "content"),
         ("run_command", {"command": 1, "reason": "x"}, "command"),
     ],
 )

@@ -83,6 +83,26 @@ async def _file_activity[T](fn: Callable[..., Awaitable[T]], *args: Any) -> T:  
     )
 
 
+async def _change_file(
+    prepare: Callable[..., Awaitable[dict[str, str]]],
+    workspace: str,
+    path: str,
+    *args: str | bool,
+) -> str:
+    """Prepare a change and apply it, as two activities, so that a retry repeats only one."""
+    plan = await _file_activity(prepare, workspace, path, *args)
+    if "error" in plan:
+        return plan["error"]
+    return await _file_activity(
+        activities.Activities.write_file,
+        workspace,
+        path,
+        plan["content"],
+        plan["original_state"],
+        plan["action"],
+    )
+
+
 @workflow.defn
 class CodingAgent:
     def __init__(self) -> None:
@@ -216,22 +236,20 @@ class CodingAgent:
                     args.get("limit"),
                 )
             if name == "edit":
-                path = args["path"]
-                plan = await _file_activity(
+                return await _change_file(
                     activities.Activities.prepare_edit,
                     workspace,
-                    path,
+                    args["path"],
                     args["old_text"],
                     args["new_text"],
                 )
-                if "error" in plan:
-                    return plan["error"]
-                return await _file_activity(
-                    activities.Activities.write_file,
+            if name == "write":
+                return await _change_file(
+                    activities.Activities.prepare_write,
                     workspace,
-                    path,
-                    plan["content"],
-                    plan["original_state"],
+                    args["path"],
+                    args["content"],
+                    args.get("overwrite", False),
                 )
             return f"ERROR: unknown tool '{name}'"
         except (ValueError, KeyError) as error:

@@ -5,7 +5,7 @@ from harness import prompts
 def test_tool_schemas_name_the_file_and_command_tools():
     names = [tool["function"]["name"] for tool in prompts.TOOLS]
 
-    assert names == ["list", "read", "edit", "run_command"]
+    assert names == ["list", "read", "edit", "write", "run_command"]
 
 
 def test_tool_schemas_require_their_parameters():
@@ -20,6 +20,8 @@ def test_tool_schemas_require_their_parameters():
         "limit": {"type": "integer"},
     }
     assert by_name["edit"]["required"] == ["path", "old_text", "new_text"]
+    assert by_name["write"]["required"] == ["path", "content"]
+    assert by_name["write"]["properties"]["overwrite"] == {"type": "boolean"}
     assert by_name["run_command"]["required"] == ["command", "reason"]
 
 
@@ -40,4 +42,4 @@ def test_prompt_hash_matches_the_recorded_windows_batches():
     """A deliberate prompt or tool change updates this hash. Run the evals before and after it."""
     windows_tools = [*prompts.TOOLS[:-1], prompts.run_command_tool("win32")]
 
-    assert prompt_hash(prompts.SYSTEM, windows_tools) == "84d4325fb009"
+    assert prompt_hash(prompts.SYSTEM, windows_tools) == "4a2bcda31df4"

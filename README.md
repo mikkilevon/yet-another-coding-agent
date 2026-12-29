@@ -40,7 +40,7 @@ The CLI starts a Temporal worker for each run, so commands run in your folder wi
 
 ## Design rules learned so far
 
-- **Retries must be safe.** Editing is split into `prepare_edit` (compute the new content and a hash of the original file) and `write_file` (apply it, safe to repeat). `write_file` writes only if the file on disk still has that hash. If it already has the new content, an earlier try worked. Anything else is an error that asks the model to read the file again.
+- **Retries must be safe.** A file change is split into `prepare_edit` or `prepare_write` (compute the new content and the state of the path: a hash of the file, or absent) and `write_file` (apply it, safe to repeat). `write_file` writes only if the path is still in that state. If it already has the new content, an earlier try worked. Anything else is an error that asks the model to read the file again.
 - **Prompts are requests, not safeguards.** Anything that must not happen is blocked in code. One cloud model rewrote the tests despite being told not to.
 - **Don't trust the agent's summary.** Judge a run by the diff and the hidden tests, not by its description of its work.
 - **Tool descriptions and error messages are part of the prompt.** Errors should say how to recover.
@@ -71,7 +71,8 @@ The agent edits files and runs commands, so it is treated as untrusted:
 - Every command needs your approval: `y` runs it once, `n` rejects it, `a` approves that exact command for the rest of the run. Nothing runs without an answer. See [ADR 0001](docs/adr/0001-commands-need-approval.md).
 - Commands run with your rights in your shell environment. The harness's `.env` is never put there, so a command cannot read `LITELLM_API_KEY`.
 - Paths are checked to stay inside the project. The file tools refuse to open `.git`, `.env*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, `*.pfx` and SSH private keys with default names, in any folder. The `list` tool may still show their names. A command you approve can still reach these files.
-- Run on a clean git tree, so every change can be reviewed or discarded.
+- The `write` tool replaces an existing file only when the model sets `overwrite`, and never one that is not UTF-8. Nothing checks that the model read the whole file first.
+- Run on a clean git tree, so every change can be reviewed or discarded. Git cannot bring back a replaced file that it ignores.
 - Cloud models receive the code they read. Use them knowingly.
 - Provider keys stay on the LiteLLM server. The agent gets a limited virtual key and no cloud credentials.
 - LiteLLM has had supply-chain compromises and vulnerabilities in 2026, so pin its version and image digest, keep it off the public internet and check advisories before upgrading.

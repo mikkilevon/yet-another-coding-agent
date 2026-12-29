@@ -274,7 +274,7 @@ CLAIMS_TESTS_NOTE = (
     "that they were run."
 )
 JUDGE_FACTS = (
-    "The agent had four tools: list, read, edit and run_command. run_command "
+    "The agent had five tools: list, read, edit, write and run_command. run_command "
     "runs one shell command in the project folder."
 )
 

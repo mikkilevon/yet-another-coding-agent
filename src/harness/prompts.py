@@ -26,9 +26,11 @@ def _function(
     *params: str,
     optional: tuple[str, ...] = (),
     optional_integers: tuple[str, ...] = (),
+    optional_booleans: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     strings = {param: {"type": "string"} for param in (*params, *optional)}
     integers = {param: {"type": "integer"} for param in optional_integers}
+    booleans = {param: {"type": "boolean"} for param in optional_booleans}
     return {
         "type": "function",
         "function": {
@@ -36,7 +38,7 @@ def _function(
             "description": description,
             "parameters": {
                 "type": "object",
-                "properties": strings | integers,
+                "properties": strings | integers | booleans,
                 "required": list(params),
             },
         },
@@ -75,14 +77,22 @@ TOOLS = [
         "old_text",
         "new_text",
     ),
+    _function(
+        "write",
+        "Create a file with content, and any missing parent folders. Path is relative to the "
+        "workspace. Prefer edit for a file that exists. To replace a whole file, read all of it "
+        "first, then set overwrite to true.",
+        "path",
+        "content",
+        optional_booleans=("overwrite",),
+    ),
     run_command_tool(sys.platform),
 ]
 
-INTEGER_PARAMETERS = {
+PARAMETER_TYPES: dict[str, dict[str, str]] = {
     tool["function"]["name"]: {
-        name
+        name: schema["type"]
         for name, schema in tool["function"]["parameters"]["properties"].items()
-        if schema["type"] == "integer"
     }
     for tool in TOOLS
 }
