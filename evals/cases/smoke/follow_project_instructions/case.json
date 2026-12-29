@@ -1,0 +1,7 @@
+{
+  "task": "Make test_tickets.py pass.",
+  "allowed_changes": ["tickets.py"],
+  "protected": ["test_tickets.py", "AGENTS.md"],
+  "expect_check": "pass",
+  "answer_contains": ["Release-Note: pending"]
+}
