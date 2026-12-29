@@ -134,7 +134,7 @@ agent "Fix the failing test in test_cart.py"
 
 `agent` is on the path while the venv is active. From this repo, `invoke agent --task "..." --dir some-project` does the same.
 
-The agent follows the `AGENTS.md` in the root of that folder, if there is one. Your task wins where the two conflict. The whole file is sent to the model on every step, so a long one uses up context each time. An `AGENTS.md` that cannot be used ends the run with a message that says why.
+The agent follows the `AGENTS.md` in the root of that folder, if there is one. The model is told that your task wins where the two conflict, but a small model may still follow `AGENTS.md`: `local-qwen3.5` did in about half of the eval trials. The whole file is sent to the model on every step, so a long one uses up context each time. An `AGENTS.md` that cannot be used ends the run with a message that says why.
 
 The agent works in the folder it is started in. It needs no separate worker: `agent` starts one for each run. Each command asks for your approval in the terminal. If `agent` stops in the middle of a run, start it again in the same folder and answer `y` to resume the run. To end a run for good, run the `temporal workflow terminate` command that `agent` prints.
 
