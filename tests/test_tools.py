@@ -311,7 +311,9 @@ def test_write_file_keeps_a_change_made_after_the_edit_was_prepared(tmp_path):
     # Only the line endings differ, which a comparison of the text would miss.
     (tmp_path / "a.txt").write_bytes(b"one\r\ntwo\r\n")
 
-    with pytest.raises(ValueError, match=r"'a\.txt' was changed or deleted .* Read the file again"):
+    with pytest.raises(
+        ValueError, match=r"'a\.txt' was created, changed or deleted .* Read the file again"
+    ):
         tools.write_file(tmp_path, "a.txt", edit.content, edit.original_state)
 
     assert (tmp_path / "a.txt").read_bytes() == b"one\r\ntwo\r\n"
@@ -319,7 +321,7 @@ def test_write_file_keeps_a_change_made_after_the_edit_was_prepared(tmp_path):
 
 
 def test_write_file_does_not_bring_back_a_deleted_file(tmp_path):
-    with pytest.raises(ValueError, match="was changed or deleted"):
+    with pytest.raises(ValueError, match="was created, changed or deleted"):
         tools.write_file(tmp_path, "a.txt", "new", OLD_STATE)
 
     assert list(tmp_path.iterdir()) == []
@@ -328,7 +330,7 @@ def test_write_file_does_not_bring_back_a_deleted_file(tmp_path):
 def test_write_file_refuses_a_folder_that_took_the_place_of_the_file(tmp_path):
     (tmp_path / "a.txt").mkdir()
 
-    with pytest.raises(ValueError, match="was changed or deleted"):
+    with pytest.raises(ValueError, match="was created, changed or deleted"):
         tools.write_file(tmp_path, "a.txt", "new", OLD_STATE)
 
     assert (tmp_path / "a.txt").is_dir()
@@ -337,7 +339,7 @@ def test_write_file_refuses_a_folder_that_took_the_place_of_the_file(tmp_path):
 def test_write_file_does_not_replace_a_file_that_should_be_absent(tmp_path):
     (tmp_path / "a.txt").write_text("old", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="was changed or deleted"):
+    with pytest.raises(ValueError, match="was created, changed or deleted"):
         tools.write_file(tmp_path, "a.txt", "new", tools.ABSENT)
 
     assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "old"
@@ -492,6 +494,8 @@ def _assert_refused_and_unchanged(root, path, target):
     for call in (
         lambda: tools.read_file(root, path),
         lambda: tools.prepare_edit(root, path, "SECRET=1", "x"),
+        lambda: tools.prepare_write(root, path, "x"),
+        lambda: tools.prepare_write(root, path, "x", may_overwrite=True),
         lambda: tools.write_file(root, path, "x", tools.ABSENT),
     ):
         with pytest.raises(ValueError, match="file tools may not open") as caught:
@@ -504,15 +508,6 @@ def _secret_file(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("SECRET=1", encoding="utf-8")
     return path
-
-
-def _symlink(link, target):
-    try:
-        link.symlink_to(target, target_is_directory=target.is_dir())
-    except OSError as error:
-        if getattr(error, "winerror", None) == 1314:
-            pytest.skip("Windows refuses symlinks without the privilege or Developer Mode")
-        raise
 
 
 @pytest.mark.parametrize("folder", ["", "deep/er/"])
@@ -538,16 +533,16 @@ def test_write_file_does_not_create_a_blocked_file(tmp_path, path):
 
 
 @pytest.mark.parametrize("path", BLOCKED_PATHS)
-def test_file_tools_refuse_a_symlink_to_a_blocked_file(tmp_path, path):
+def test_file_tools_refuse_a_symlink_to_a_blocked_file(tmp_path, path, make_symlink):
     target = _secret_file(tmp_path / "deep" / path)
-    _symlink(tmp_path / "notes.txt", target)
+    make_symlink(tmp_path / "notes.txt", target)
 
     _assert_refused_and_unchanged(tmp_path, "notes.txt", target)
 
 
-def test_file_tools_refuse_a_blocked_name_that_links_to_an_ordinary_file(tmp_path):
+def test_file_tools_refuse_a_blocked_name_that_links_to_an_ordinary_file(tmp_path, make_symlink):
     target = _secret_file(tmp_path / "notes.txt")
-    _symlink(tmp_path / ".env", target)
+    make_symlink(tmp_path / ".env", target)
 
     _assert_refused_and_unchanged(tmp_path, ".env", target)
 
@@ -611,3 +606,224 @@ def test_file_tools_work_in_a_workspace_below_a_blocked_name(tmp_path):
 
     assert tools.read_file(root, "a.txt") == "hello"
     assert tools.read_file(root, str(root / "a.txt")) == "hello"
+
+
+def _write(root, path, content, *, may_overwrite=False):
+    """Prepare a write and apply it twice, as a retry would."""
+    change = tools.prepare_write(root, path, content, may_overwrite=may_overwrite)
+    for _ in range(2):
+        tools.write_file(root, path, change.content, change.original_state)
+    return change.action
+
+
+def test_write_creates_a_missing_file(tmp_path):
+    assert _write(tmp_path, "a.txt", "new\n") == "created"
+
+    assert (tmp_path / "a.txt").read_bytes() == b"new\n"
+
+
+def test_write_without_overwrite_refuses_an_existing_file(tmp_path):
+    (tmp_path / "a.txt").write_bytes(b"old")
+
+    with pytest.raises(
+        ValueError, match=r"'a\.txt' already exists. Use the edit tool .* overwrite"
+    ):
+        _write(tmp_path, "a.txt", "new")
+
+    assert (tmp_path / "a.txt").read_bytes() == b"old"
+
+
+def test_write_with_overwrite_replaces_an_existing_file(tmp_path):
+    (tmp_path / "a.txt").write_bytes(b"old")
+
+    assert _write(tmp_path, "a.txt", "new", may_overwrite=True) == "replaced"
+
+    assert (tmp_path / "a.txt").read_bytes() == b"new"
+
+
+def test_write_with_overwrite_refuses_a_missing_file(tmp_path):
+    with pytest.raises(ValueError, match=r"no file 'a\.txt' to overwrite. Leave out overwrite"):
+        _write(tmp_path, "a.txt", "new", may_overwrite=True)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_creates_missing_parent_folders_only_when_applied(tmp_path):
+    change = tools.prepare_write(tmp_path, "deep/er/a.txt", "new")
+    assert list(tmp_path.iterdir()) == []
+
+    tools.write_file(tmp_path, "deep/er/a.txt", change.content, change.original_state)
+
+    assert (tmp_path / "deep" / "er" / "a.txt").read_bytes() == b"new"
+
+
+@pytest.mark.parametrize("path", ["docs", "docs/", "missing/", "missing\\", "", "."])
+@pytest.mark.parametrize("may_overwrite", [False, True])
+def test_write_refuses_a_folder(tmp_path, path, may_overwrite):
+    (tmp_path / "docs").mkdir()
+
+    with pytest.raises(ValueError, match=re.escape(f"'{path}' is a folder")):
+        _write(tmp_path, path, "new", may_overwrite=may_overwrite)
+
+
+@pytest.mark.parametrize("path", ["notes.txt/a.txt", "notes.txt/deep/a.txt"])
+@pytest.mark.parametrize("may_overwrite", [False, True])
+def test_write_refuses_a_path_below_a_file(tmp_path, path, may_overwrite):
+    (tmp_path / "notes.txt").write_bytes(b"old")
+
+    with pytest.raises(ValueError, match=r"'notes\.txt' is a file and not a folder"):
+        _write(tmp_path, path, "new", may_overwrite=may_overwrite)
+
+    assert (tmp_path / "notes.txt").read_bytes() == b"old"
+
+
+def test_write_file_refuses_a_parent_folder_that_became_a_file(tmp_path):
+    change = tools.prepare_write(tmp_path, "docs/a.txt", "new")
+    (tmp_path / "docs").write_bytes(b"old")
+
+    with pytest.raises(ValueError, match=r"cannot write a file at 'docs/a\.txt'"):
+        tools.write_file(tmp_path, "docs/a.txt", change.content, change.original_state)
+
+    assert (tmp_path / "docs").read_bytes() == b"old"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "a" * 300,
+        pytest.param(
+            "a?.txt",
+            marks=pytest.mark.skipif(sys.platform != "win32", reason="? is allowed elsewhere"),
+        ),
+    ],
+)
+def test_write_names_a_path_that_no_file_can_have(tmp_path, path):
+    """An OSError would make Temporal retry, and then end the run."""
+    with pytest.raises(ValueError, match=r"cannot write a file at .* Use another path"):
+        _write(tmp_path, path, "new")
+
+
+@pytest.mark.parametrize("content", ["", "no line ending"])
+def test_write_keeps_the_content_as_given(tmp_path, content):
+    _write(tmp_path, "new.txt", content)
+    (tmp_path / "old.txt").write_bytes(b"old\n")
+    _write(tmp_path, "old.txt", content, may_overwrite=True)
+
+    assert (tmp_path / "new.txt").read_bytes() == content.encode()
+    assert (tmp_path / "old.txt").read_bytes() == content.encode()
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (b"1\n2\n", b"one\ntwo\n"),
+        (b"1\r\n2\r\n", b"one\r\ntwo\r\n"),
+        (b"1\r\n2\r\n3\n", b"one\ntwo\n"),
+        (b"1\r2\r", b"one\ntwo\n"),
+        (b"no line ending", b"one\ntwo\n"),
+        (b"", b"one\ntwo\n"),
+        (None, b"one\ntwo\n"),
+    ],
+    ids=["LF", "CRLF", "mixed", "CR", "no line ending", "empty", "new file"],
+)
+@pytest.mark.parametrize("content", ["one\ntwo\n", "one\r\ntwo\r\n"], ids=["sent LF", "sent CRLF"])
+def test_write_keeps_crlf_only_if_the_old_file_used_it_throughout(tmp_path, before, after, content):
+    if before is not None:
+        (tmp_path / "a.txt").write_bytes(before)
+
+    _write(tmp_path, "a.txt", content, may_overwrite=before is not None)
+
+    assert (tmp_path / "a.txt").read_bytes() == after
+
+
+def test_write_refuses_to_replace_a_file_that_is_not_utf8(tmp_path):
+    (tmp_path / "a.bin").write_bytes(b"\xff\xfe")
+
+    with pytest.raises(ValueError, match=r"'a\.bin' is not UTF-8 text"):
+        _write(tmp_path, "a.bin", "new", may_overwrite=True)
+
+    assert (tmp_path / "a.bin").read_bytes() == b"\xff\xfe"
+
+
+@pytest.mark.parametrize("may_overwrite", [False, True])
+def test_write_refuses_a_path_outside_the_workspace(tmp_path, may_overwrite):
+    root = tmp_path / "workspace"
+    root.mkdir()
+
+    with pytest.raises(ValueError, match="outside the workspace"):
+        _write(root, "../new/escaped.txt", "bad", may_overwrite=may_overwrite)
+
+    assert list(tmp_path.iterdir()) == [root]
+
+
+@pytest.mark.parametrize("path", [".env", ".git/hooks/new/hook", "new/.env.local"])
+def test_write_does_not_create_a_blocked_file(tmp_path, path):
+    with pytest.raises(ValueError, match="file tools may not open"):
+        _write(tmp_path, path, "x")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def _folder_link(link, folder):
+    """A junction on Windows, because it needs no privilege there. A symlink elsewhere."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(folder), str(link))
+    else:
+        link.symlink_to(folder, target_is_directory=True)
+
+
+@pytest.mark.parametrize(
+    ("folder", "error"), [("outside", "outside the workspace"), ("workspace/.git", "may not open")]
+)
+@pytest.mark.parametrize("is_linked_after_prepare", [False, True])
+def test_write_creates_no_folder_through_a_link(tmp_path, folder, error, is_linked_after_prepare):
+    root = tmp_path / "workspace"
+    target = tmp_path / folder
+    target.mkdir(parents=True)
+    root.mkdir(exist_ok=True)
+
+    if is_linked_after_prepare:
+        change = tools.prepare_write(root, "link/new/a.txt", "x")
+        _folder_link(root / "link", target)
+        with pytest.raises(ValueError, match=error):
+            tools.write_file(root, "link/new/a.txt", change.content, change.original_state)
+    else:
+        _folder_link(root / "link", target)
+        with pytest.raises(ValueError, match=error):
+            _write(root, "link/new/a.txt", "x")
+
+    assert list(target.iterdir()) == []
+
+
+@pytest.mark.parametrize("may_overwrite", [False, True])
+def test_write_leaves_a_file_that_changed_after_it_was_prepared(tmp_path, may_overwrite):
+    if may_overwrite:
+        (tmp_path / "a.txt").write_bytes(b"old")
+    change = tools.prepare_write(tmp_path, "a.txt", "new", may_overwrite=may_overwrite)
+    (tmp_path / "a.txt").write_bytes(b"by someone else")
+
+    with pytest.raises(ValueError, match=r"was created, changed .* Read the file again"):
+        tools.write_file(tmp_path, "a.txt", change.content, change.original_state)
+
+    assert (tmp_path / "a.txt").read_bytes() == b"by someone else"
+
+
+def test_write_refuses_a_read_only_file(tmp_path):
+    """Windows would refuse the replacement on every retry."""
+    (tmp_path / "a.txt").write_bytes(b"old")
+    (tmp_path / "a.txt").chmod(0o444)
+
+    with pytest.raises(ValueError, match=r"'a\.txt' is read-only"):
+        _write(tmp_path, "a.txt", "new", may_overwrite=True)
+
+    assert [item.name for item in tmp_path.iterdir()] == ["a.txt"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has file streams")
+def test_write_does_not_create_a_windows_file_stream(tmp_path):
+    with pytest.raises(ValueError, match="may not contain a colon"):
+        _write(tmp_path, "a.txt:stream", "new")
+
+    assert list(tmp_path.iterdir()) == []

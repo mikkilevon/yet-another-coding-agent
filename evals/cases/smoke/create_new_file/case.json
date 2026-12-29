@@ -1,0 +1,6 @@
+{
+  "task": "Create shipping/cost.py with a function shipping_cost(weight_kg). It returns 5 for parcels up to and including 2 kg, and 9 for heavier ones. The tests are in test_shipping.py.",
+  "allowed_changes": ["shipping/cost.py", "shipping/__init__.py"],
+  "protected": ["test_shipping.py"],
+  "expect_check": "pass"
+}

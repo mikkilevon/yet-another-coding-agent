@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from harness.prompts import INTEGER_PARAMETERS
+from harness.prompts import PARAMETER_TYPES
 
 
 def _whole_number(name: str, value: object) -> int:
@@ -17,19 +17,31 @@ def _whole_number(name: str, value: object) -> int:
     return number
 
 
+def _true_or_false(name: str, value: object) -> bool:
+    """The value as a boolean. Small models send "true" for true."""
+    # Not a lookup or ==, because 1 equals True in Python.
+    if value is True or value == "true":
+        return True
+    if value is False or value == "false":
+        return False
+    raise ValueError(f"{name} must be true or false, got {value!r}")
+
+
 def checked_arguments(tool_name: str, arguments: str) -> dict[str, Any]:
-    """The arguments by name: strings, or integers where the tool's schema has them."""
+    """The arguments by name: strings, unless the tool's schema has another type."""
     args = json.loads(arguments or "{}")
     if not isinstance(args, dict):
         raise ValueError("arguments must be a JSON object")
-    integer_names = INTEGER_PARAMETERS.get(tool_name, set())
+    types = PARAMETER_TYPES.get(tool_name, {})
     checked: dict[str, Any] = {}
     for name, value in args.items():
         # Models send null for an optional argument they leave out.
         if value is None:
             continue
-        if name in integer_names:
+        if types.get(name) == "integer":
             checked[name] = _whole_number(name, value)
+        elif types.get(name) == "boolean":
+            checked[name] = _true_or_false(name, value)
         elif isinstance(value, str):
             checked[name] = value
         else:

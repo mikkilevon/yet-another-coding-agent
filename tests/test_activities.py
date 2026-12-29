@@ -49,6 +49,39 @@ def test_read_file_turns_value_error_into_text_for_the_model(run_folder, acts):
     assert result.startswith("ERROR: no file 'missing.txt'")
 
 
+def test_load_project_instructions_logs_the_size_and_not_the_text(run_folder, acts, caplog):
+    caplog.set_level("INFO", logger="harness")
+    (run_folder / "AGENTS.md").write_text("Use tabs.", encoding="utf-8")
+
+    result = asyncio.run(acts.load_project_instructions(str(run_folder)))
+
+    assert result == {"text": "Use tabs."}
+    assert [record.getMessage() for record in caplog.records] == [
+        "- loaded AGENTS.md (9 characters)"
+    ]
+
+
+@pytest.mark.parametrize("content", [None, "", " \n\t\n"])
+def test_load_project_instructions_says_nothing_about_a_missing_or_blank_file(
+    run_folder, acts, caplog, content
+):
+    caplog.set_level("INFO", logger="harness")
+    if content is not None:
+        (run_folder / "AGENTS.md").write_text(content, encoding="utf-8")
+
+    assert asyncio.run(acts.load_project_instructions(str(run_folder))) == {"text": ""}
+    assert caplog.records == []
+
+
+def test_load_project_instructions_returns_an_unusable_file_as_an_error(run_folder, acts):
+    (run_folder / "AGENTS.md").mkdir()
+
+    result = asyncio.run(acts.load_project_instructions(str(run_folder)))
+
+    assert list(result) == ["error"]
+    assert result["error"].startswith("AGENTS.md cannot be used: it is not a file.")
+
+
 def test_prepare_edit_returns_new_content_and_the_hash_of_the_original_bytes(run_folder, acts):
     (run_folder / "a.txt").write_bytes(b"one\r\ntwo")
 
@@ -57,6 +90,7 @@ def test_prepare_edit_returns_new_content_and_the_hash_of_the_original_bytes(run
     assert result == {
         "content": "one\r\n2",
         "original_state": "29a776bb35efe730dabb1b1d3ad74dbf80cc3e9009e168241798ea73adca3dcf",
+        "action": "edited",
     }
 
 
@@ -76,6 +110,8 @@ def test_file_activities_tell_the_model_that_a_path_is_blocked(run_folder, acts)
 
     assert read.startswith("ERROR: the file tools may not open '.env'")
     assert edit == {"error": read}
+    write = asyncio.run(acts.prepare_write(str(run_folder), ".env", "x", True))
+    assert write == {"error": read}
 
 
 def test_write_file_reports_ok_also_when_temporal_repeats_it(run_folder, acts):
@@ -83,19 +119,31 @@ def test_write_file_reports_ok_also_when_temporal_repeats_it(run_folder, acts):
 
     plan = asyncio.run(acts.prepare_edit(str(run_folder), "a.txt", "old", "new"))
 
-    write = (str(run_folder), "a.txt", plan["content"], plan["original_state"])
+    write = (str(run_folder), "a.txt", *plan.values())
     results = [asyncio.run(acts.write_file(*write)) for _ in range(2)]
 
     assert results == ["OK: edited a.txt"] * 2
     assert (run_folder / "a.txt").read_text(encoding="utf-8") == "new"
 
 
+def test_a_repeated_create_reports_ok(run_folder, acts):
+    plan = asyncio.run(acts.prepare_write(str(run_folder), "new/a.txt", "text", False))
+
+    write = (str(run_folder), "new/a.txt", *plan.values())
+    results = [asyncio.run(acts.write_file(*write)) for _ in range(2)]
+
+    assert results == ["OK: created new/a.txt"] * 2
+    assert (run_folder / "new" / "a.txt").read_text(encoding="utf-8") == "text"
+
+
 def test_write_file_returns_its_refusals_as_text_for_the_model(run_folder, acts):
     """An exception would make Temporal retry a write that can never succeed."""
-    changed = asyncio.run(acts.write_file(str(run_folder), "gone.txt", "new", "hash"))
-    outside = asyncio.run(acts.write_file(str(run_folder), "../escaped.txt", "bad", "hash"))
+    changed = asyncio.run(acts.write_file(str(run_folder), "gone.txt", "new", "hash", "edited"))
+    outside = asyncio.run(
+        acts.write_file(str(run_folder), "../escaped.txt", "bad", "hash", "edited")
+    )
 
-    assert changed.startswith("ERROR: 'gone.txt' was changed or deleted")
+    assert changed.startswith("ERROR: 'gone.txt' was created, changed or deleted")
     assert outside.startswith("ERROR: '../escaped.txt' is outside the workspace")
 
 

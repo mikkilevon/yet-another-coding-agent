@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,6 +19,11 @@ from temporalio import activity
 
 from harness import tools
 from harness.git import run_git
+from harness.project_instructions import (
+    FILE_NAME,
+    BadProjectInstructionsError,
+    read_project_instructions,
+)
 from harness.prompts import TOOLS
 from harness.settings import Settings
 from harness.usage import ModelReply, Usage, parse_cost
@@ -179,6 +185,20 @@ class Activities:
             ),
         )
 
+    @activity.defn
+    async def load_project_instructions(self, workspace: str) -> dict[str, str]:
+        """The "text" of AGENTS.md, empty when it is missing or blank, or an "error" for the user.
+
+        An unusable file is a result and not a failure, so the user gets a message, not a traceback.
+        """
+        try:
+            text = read_project_instructions(Path(workspace))
+        except BadProjectInstructionsError as error:
+            return {"error": str(error)}
+        if text:
+            logger.info("%s loaded %s (%d characters)", _run_id(), FILE_NAME, len(text))
+        return {"text": text}
+
     # ValueError becomes text for the model. Other errors are retried by Temporal.
     @activity.defn
     async def list_files(self, workspace: str, path: str) -> str:
@@ -197,23 +217,36 @@ class Activities:
         except ValueError as error:
             return await _error_text(Path(workspace), error)
 
+    # The prepare activities return a PreparedChange as a dict, or only an "error".
     @activity.defn
     async def prepare_edit(
         self, workspace: str, path: str, old_text: str, new_text: str
     ) -> dict[str, str]:
         try:
-            edit = tools.prepare_edit(Path(workspace), path, old_text, new_text)
+            return asdict(tools.prepare_edit(Path(workspace), path, old_text, new_text))
         except ValueError as error:
             return {"error": await _error_text(Path(workspace), error)}
-        return {"content": edit.content, "original_state": edit.original_state}
 
     @activity.defn
-    async def write_file(self, workspace: str, path: str, content: str, original_state: str) -> str:
+    async def prepare_write(
+        self, workspace: str, path: str, content: str, may_overwrite: bool
+    ) -> dict[str, str]:
+        try:
+            return asdict(
+                tools.prepare_write(Path(workspace), path, content, may_overwrite=may_overwrite)
+            )
+        except ValueError as error:
+            return {"error": await _error_text(Path(workspace), error)}
+
+    @activity.defn
+    async def write_file(
+        self, workspace: str, path: str, content: str, original_state: str, action: str
+    ) -> str:
         try:
             tools.write_file(Path(workspace), path, content, original_state)
         except ValueError as error:
             return await _error_text(Path(workspace), error)
-        return f"OK: edited {path}"
+        return f"OK: {action} {path}"
 
     @activity.defn
     async def run_command(self, workspace: str, command: str) -> str:
@@ -228,10 +261,12 @@ class Activities:
 
     def all(self) -> list[Callable[..., Any]]:
         return [
+            self.load_project_instructions,
             self.call_llm,
             self.list_files,
             self.read_file,
             self.prepare_edit,
+            self.prepare_write,
             self.write_file,
             self.run_command,
         ]

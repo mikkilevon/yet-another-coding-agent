@@ -1,10 +1,14 @@
 """File tools as plain functions: no Temporal, no model, easy to test."""
 
+import errno
 import hashlib
+import os
 import re
+import sys
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from difflib import SequenceMatcher, get_close_matches
 from fnmatch import fnmatchcase
@@ -36,6 +40,15 @@ UNBLOCKED_NAME = ".env.example"
 # States of a path besides the hash of a file. See path_state.
 ABSENT = "absent"
 FOLDER = "folder"
+# Errors for a path no file can have, such as a name that is too long or holds a "?" on Windows.
+# A retry would fail again. Windows says "not found" for some of them.
+BAD_PATH_ERRORS = {
+    errno.EINVAL,
+    errno.ENAMETOOLONG,
+    errno.ENOENT,
+    errno.ENOTDIR,
+    errno.EEXIST,
+}
 LINE_ENDING = re.compile(r"\r\n|\r|\n")
 
 
@@ -343,25 +356,94 @@ def path_state(target: Path) -> str:
 
 
 @dataclass(frozen=True)
-class PreparedEdit:
-    """The new content, and the state of the file it was computed from."""
+class PreparedChange:
+    """The new content, and the state of the path it was computed from."""
 
     content: str
     original_state: str
+    action: Literal["edited", "created", "replaced"]
 
 
-def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> PreparedEdit:
+@contextmanager
+def _bad_path_as_value_error(path: str) -> Iterator[None]:
+    """Turn the errors for a path no file can have into one the model can act on."""
+    try:
+        yield
+    except OSError as error:
+        if error.errno not in BAD_PATH_ERRORS:
+            raise
+        raise ValueError(
+            f"cannot write a file at '{path}': {error.strerror}. Use another path"
+        ) from error
+
+
+def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> PreparedChange:
     """Compute an edit without writing anything."""
     # One read, so the state always belongs to the content that was edited.
     data = existing_file(root, path).read_bytes()
     content = replace_once(data.decode("utf-8"), old_text, new_text)
-    return PreparedEdit(content, _content_hash(data))
+    return PreparedChange(content, _content_hash(data), "edited")
+
+
+def _check_can_create(path: str, target: Path) -> None:
+    """Refuse a path below a file, where no folder can be made."""
+    nearest = next(parent for parent in target.parents if parent.exists())
+    if not nearest.is_dir():
+        raise ValueError(
+            f"cannot create '{path}', because '{nearest.name}' is a file and not a folder. "
+            "Use another path"
+        )
+
+
+def _prepare_overwrite(path: str, content: str, data: bytes) -> PreparedChange:
+    """Keep CRLF only if every line of the old file had it."""
+    try:
+        old_content = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(
+            f"'{path}' is not UTF-8 text, so the write tool may not replace it. Continue without it"
+        ) from error
+    is_crlf = set(LINE_ENDING.findall(old_content)) == {"\r\n"}
+    new_content = to_lf(content).replace("\n", "\r\n") if is_crlf else to_lf(content)
+    return PreparedChange(new_content, _content_hash(data), "replaced")
+
+
+def prepare_write(
+    root: Path, path: str, content: str, *, may_overwrite: bool = False
+) -> PreparedChange:
+    """Decide whether the write creates or replaces the file, without writing anything."""
+    target = openable_path(root, path)
+    if target.is_dir() or path.endswith(("/", "\\")):
+        raise ValueError(f"'{path}' is a folder. Give the path of a file")
+    if sys.platform == "win32" and ":" in target.name:
+        # Windows would write a hidden stream of the file before the colon.
+        raise ValueError(f"the file name in '{path}' may not contain a colon. Use another name")
+    with _bad_path_as_value_error(path):
+        # One read, so the state always belongs to the content that was checked.
+        try:
+            data = target.read_bytes()
+        except FileNotFoundError, NotADirectoryError:
+            data = None
+    if data is None:
+        _check_can_create(path, target)
+        if may_overwrite:
+            raise ValueError(f"no file '{path}' to overwrite. Leave out overwrite to create it")
+        return PreparedChange(to_lf(content), ABSENT, "created")
+    if not may_overwrite:
+        raise ValueError(
+            f"'{path}' already exists. Use the edit tool to change part of it. "
+            "To replace all of it, read the whole file and then set overwrite to true"
+        )
+    if not os.access(target, os.W_OK):
+        raise ValueError(f"'{path}' is read-only. Leave it as it is and tell the user")
+    return _prepare_overwrite(path, content, data)
 
 
 def write_file(root: Path, path: str, content: str, original_state: str) -> None:
     """Write the content only if the path is still in its original state.
 
-    Safe to repeat: when the file already has the content, an earlier try worked.
+    Creates missing parent folders. Safe to repeat: when the file already has the content, an
+    earlier try worked.
     """
     target = openable_path(root, path)
     new_bytes = content.encode("utf-8")
@@ -370,15 +452,18 @@ def write_file(root: Path, path: str, content: str, original_state: str) -> None
         return
     if state != original_state:
         raise ValueError(
-            f"'{path}' was changed or deleted after this edit was prepared, "
-            "so it was left as it is. Read the file again before you edit it"
+            f"'{path}' was created, changed or deleted after this call was prepared, "
+            "so it was left as it is. Read the file again before you change it"
         )
     temp = target.with_name(target.name + ".tmp")
-    # A leftover or planted temp file may be a link, and writing through it would change its target.
-    temp.unlink(missing_ok=True)
-    with temp.open("xb") as file:
-        file.write(new_bytes)
-    temp.replace(target)
+    with _bad_path_as_value_error(path):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # A leftover or planted temp file may be a link, and writing through it would change its
+        # target.
+        temp.unlink(missing_ok=True)
+        with temp.open("xb") as file:
+            file.write(new_bytes)
+        temp.replace(target)
 
 
 COMMAND_TIMEOUT_SECONDS = 120

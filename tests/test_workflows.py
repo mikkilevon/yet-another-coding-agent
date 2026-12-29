@@ -10,6 +10,7 @@ import pytest
 from temporalio.exceptions import ActivityError
 
 from harness import activities, tools, workflows
+from harness.prompts import SYSTEM
 from harness.settings import Settings
 from harness.usage import ModelReply, Usage
 from harness.workflows import RunInput
@@ -107,8 +108,49 @@ def test_run_tool_tells_the_model_when_the_file_changed_before_the_write(agent, 
 
     output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit", arguments)))
 
-    assert output.startswith("ERROR: 'a.txt' was changed or deleted")
+    assert output.startswith("ERROR: 'a.txt' was created, changed or deleted")
     assert (folder / "a.txt").read_text(encoding="utf-8") == "one two three"
+
+
+def _call_write(agent, **arguments):
+    coding_agent, folder = agent
+    call = _call("write", json.dumps({"path": "new/a.txt", "content": "text", **arguments}))
+    return asyncio.run(coding_agent._run_tool(str(folder), call))
+
+
+@pytest.mark.parametrize("not_given", [{}, *({"overwrite": v} for v in (False, "false", None))])
+def test_write_creates_a_file_and_then_refuses_to_replace_it(agent, not_given):
+    assert _call_write(agent, **not_given) == "OK: created new/a.txt"
+    assert (agent[1] / "new" / "a.txt").read_text(encoding="utf-8") == "text"
+
+    output = _call_write(agent, content="other", **not_given)
+
+    assert output.startswith("ERROR: 'new/a.txt' already exists")
+    assert (agent[1] / "new" / "a.txt").read_text(encoding="utf-8") == "text"
+
+
+@pytest.mark.parametrize("overwrite", [True, "true"])
+def test_write_with_overwrite_only_replaces(agent, overwrite):
+    assert _call_write(agent, overwrite=overwrite).startswith("ERROR: no file 'new/a.txt'")
+    _call_write(agent)
+
+    output = _call_write(agent, content="other", overwrite=overwrite)
+
+    assert output == "OK: replaced new/a.txt"
+    assert (agent[1] / "new" / "a.txt").read_text(encoding="utf-8") == "other"
+
+
+@pytest.mark.parametrize("overwrite", ["True", "yes", "", 1, 0, 1.0, [True], {}])
+def test_write_rejects_any_other_value_of_overwrite(agent, overwrite):
+    output = _call_write(agent, overwrite=overwrite)
+
+    assert "overwrite must be true or false" in output
+    assert list(agent[1].iterdir()) == []
+
+
+@pytest.mark.parametrize("missing", ["path", "content"])
+def test_write_needs_a_path_and_content(agent, missing):
+    assert _call_write(agent, **{missing: None}).startswith("ERROR: invalid tool call")
 
 
 def test_run_tool_rejects_unknown_tool(agent):
@@ -195,6 +237,7 @@ def test_read_reports_an_offset_past_the_end(agent):
         ("list", {"path": 1}, "path"),
         ("list", {"path": "", "offset": 1}, "offset"),
         ("edit", {"path": "a.txt", "old_text": 1, "new_text": "2"}, "old_text"),
+        ("write", {"path": "a.txt", "content": 1}, "content"),
         ("run_command", {"command": 1, "reason": "x"}, "command"),
     ],
 )
@@ -505,6 +548,94 @@ def test_a_run_that_stops_at_the_step_limit_still_returns_usage(agent, script):
 
     assert result["stop_reason"] == "step_limit"
     assert result["usage_steps"] == [Usage(100, 10, 2.0, COMMAND_SECONDS, 0.25)]
+
+
+def _system_and_task(seen: list[dict]) -> tuple[str, str]:
+    system, task = seen[:2]
+    assert (system["role"], task["role"]) == ("system", "user")
+    return system["content"], task["content"]
+
+
+@pytest.mark.parametrize("content", [None, "", " \n\t\n"], ids=["missing", "empty", "blank"])
+def test_a_run_without_project_instructions_gets_only_the_fixed_prompt(agent, script, content):
+    coding_agent, folder = agent
+    if content is not None:
+        (folder / "AGENTS.md").write_text(content, encoding="utf-8")
+    script.replies = [_reply("done")]
+
+    result = _run(coding_agent, folder)
+
+    assert _system_and_task(script.seen_by_model[0]) == (SYSTEM, "do it")
+    assert result["stop_reason"] == "answered"
+
+
+@pytest.mark.parametrize("length", [100, 8001, 30_000])
+def test_all_of_agents_md_is_in_the_system_message(agent, script, length):
+    coding_agent, folder = agent
+    text = "Start here. " + "x" * length + " The last rule."
+    (folder / "AGENTS.md").write_text(text, encoding="utf-8")
+    script.replies = [_reply("done")]
+
+    _run(coding_agent, folder)
+
+    system, task = _system_and_task(script.seen_by_model[0])
+    assert system.startswith(SYSTEM)
+    assert f"<project_instructions>\n{text}\n</project_instructions>" in system
+    assert task == "do it"
+
+
+def test_agents_md_is_read_once_so_an_edit_applies_from_the_next_run(agent, script, monkeypatch):
+    coding_agent, folder = agent
+    (folder / "AGENTS.md").write_text("Use tabs.", encoding="utf-8")
+    edit = '{"path": "AGENTS.md", "old_text": "tabs", "new_text": "spaces"}'
+    script.replies = [_reply(tool_name="edit", arguments=edit), _reply("done")]
+    run_inline = workflows._file_activity
+    loads = []
+
+    async def count_loads(fn, *args):
+        if fn is activities.Activities.load_project_instructions:
+            loads.append(args)
+        return await run_inline(fn, *args)
+
+    monkeypatch.setattr(workflows, "_file_activity", count_loads)
+
+    _run(coding_agent, folder)
+
+    assert (folder / "AGENTS.md").read_text(encoding="utf-8") == "Use spaces."
+    assert len(loads) == 1
+    first, second = (seen[0]["content"] for seen in script.seen_by_model)
+    assert "Use tabs." in first
+    assert second == first
+
+
+def _assert_stops_before_the_model(agent, script, problem):
+    coding_agent, folder = agent
+
+    result = _run(coding_agent, folder)
+
+    assert script.seen_by_model == []
+    assert result["stop_reason"] == "bad_project_instructions"
+    assert result["answer"].startswith(f"AGENTS.md cannot be used: {problem}")
+    assert (result["steps"], result["tool_calls"], result["usage_steps"]) == (0, [], [])
+
+
+def test_agents_md_that_is_not_utf_8_ends_the_run(agent, script):
+    (agent[1] / "AGENTS.md").write_bytes(b"caf\xe9")
+
+    _assert_stops_before_the_model(agent, script, "it is not UTF-8 text")
+
+
+def test_a_folder_named_agents_md_ends_the_run(agent, script):
+    (agent[1] / "AGENTS.md").mkdir()
+
+    _assert_stops_before_the_model(agent, script, "it is not a file")
+
+
+def test_agents_md_that_links_outside_ends_the_run(agent, script, tmp_path, make_symlink):
+    (tmp_path / "secret.txt").write_text("private", encoding="utf-8")
+    make_symlink(agent[1] / "AGENTS.md", tmp_path / "secret.txt")
+
+    _assert_stops_before_the_model(agent, script, "it leads outside the workspace")
 
 
 def test_validator_rejects_an_answer_when_nothing_is_pending(agent):
