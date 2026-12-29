@@ -72,6 +72,7 @@ The agent edits files and runs commands, so it is treated as untrusted:
 - Commands run with your rights in your shell environment. The harness's `.env` is never put there, so a command cannot read `LITELLM_API_KEY`.
 - Paths are checked to stay inside the project. The file tools refuse to open `.git`, `.env*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, `*.pfx` and SSH private keys with default names, in any folder. The `list` tool may still show their names. A command you approve can still reach these files.
 - The `write` tool replaces an existing file only when the model sets `overwrite`, and never one that is not UTF-8. Nothing checks that the model read the whole file first.
+- The `AGENTS.md` of a cloned repo goes into the system prompt, ranked below the harness's rules and your task. That ranking is guidance to the model. The boundaries are the approval of commands and the path checks.
 - Run on a clean git tree, so every change can be reviewed or discarded. Git cannot bring back a replaced file that it ignores.
 - Cloud models receive the code they read. Use them knowingly.
 - Provider keys stay on the LiteLLM server. The agent gets a limited virtual key and no cloud credentials.
@@ -86,6 +87,7 @@ src/harness/
   arguments.py     check the arguments of a tool call
   approval.py      the automatic decision and the reading of answers
   prompts.py       the system prompt and tool definitions
+  project_instructions.py  reads the workspace's AGENTS.md
   tools.py         plain, testable file and command functions
   usage.py         tokens, time and cost of a run
   git.py           runs git without programs from the project
@@ -131,6 +133,8 @@ agent "Fix the failing test in test_cart.py"
 ```
 
 `agent` is on the path while the venv is active. From this repo, `invoke agent --task "..." --dir some-project` does the same.
+
+The agent follows the `AGENTS.md` in the root of that folder, if there is one. Your task wins where the two conflict. The whole file is sent to the model on every step, so a long one uses up context each time. An `AGENTS.md` that cannot be used ends the run with a message that says why.
 
 The agent works in the folder it is started in. It needs no separate worker: `agent` starts one for each run. Each command asks for your approval in the terminal. If `agent` stops in the middle of a run, start it again in the same folder and answer `y` to resume the run. To end a run for good, run the `temporal workflow terminate` command that `agent` prints.
 

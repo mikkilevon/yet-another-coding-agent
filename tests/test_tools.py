@@ -510,15 +510,6 @@ def _secret_file(path):
     return path
 
 
-def _symlink(link, target):
-    try:
-        link.symlink_to(target, target_is_directory=target.is_dir())
-    except OSError as error:
-        if getattr(error, "winerror", None) == 1314:
-            pytest.skip("Windows refuses symlinks without the privilege or Developer Mode")
-        raise
-
-
 @pytest.mark.parametrize("folder", ["", "deep/er/"])
 @pytest.mark.parametrize("path", BLOCKED_PATHS)
 def test_file_tools_refuse_a_blocked_path_in_any_folder_and_case(tmp_path, folder, path):
@@ -542,16 +533,16 @@ def test_write_file_does_not_create_a_blocked_file(tmp_path, path):
 
 
 @pytest.mark.parametrize("path", BLOCKED_PATHS)
-def test_file_tools_refuse_a_symlink_to_a_blocked_file(tmp_path, path):
+def test_file_tools_refuse_a_symlink_to_a_blocked_file(tmp_path, path, make_symlink):
     target = _secret_file(tmp_path / "deep" / path)
-    _symlink(tmp_path / "notes.txt", target)
+    make_symlink(tmp_path / "notes.txt", target)
 
     _assert_refused_and_unchanged(tmp_path, "notes.txt", target)
 
 
-def test_file_tools_refuse_a_blocked_name_that_links_to_an_ordinary_file(tmp_path):
+def test_file_tools_refuse_a_blocked_name_that_links_to_an_ordinary_file(tmp_path, make_symlink):
     target = _secret_file(tmp_path / "notes.txt")
-    _symlink(tmp_path / ".env", target)
+    make_symlink(tmp_path / ".env", target)
 
     _assert_refused_and_unchanged(tmp_path, ".env", target)
 

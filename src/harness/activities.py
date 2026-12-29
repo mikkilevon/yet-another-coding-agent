@@ -19,6 +19,11 @@ from temporalio import activity
 
 from harness import tools
 from harness.git import run_git
+from harness.project_instructions import (
+    FILE_NAME,
+    BadProjectInstructionsError,
+    read_project_instructions,
+)
 from harness.prompts import TOOLS
 from harness.settings import Settings
 from harness.usage import ModelReply, Usage, parse_cost
@@ -180,6 +185,20 @@ class Activities:
             ),
         )
 
+    @activity.defn
+    async def load_project_instructions(self, workspace: str) -> dict[str, str]:
+        """The "text" of AGENTS.md, empty when it is missing or blank, or an "error" for the user.
+
+        An unusable file is a result and not a failure, so the user gets a message, not a traceback.
+        """
+        try:
+            text = read_project_instructions(Path(workspace))
+        except BadProjectInstructionsError as error:
+            return {"error": str(error)}
+        if text:
+            logger.info("%s loaded %s (%d characters)", _run_id(), FILE_NAME, len(text))
+        return {"text": text}
+
     # ValueError becomes text for the model. Other errors are retried by Temporal.
     @activity.defn
     async def list_files(self, workspace: str, path: str) -> str:
@@ -242,6 +261,7 @@ class Activities:
 
     def all(self) -> list[Callable[..., Any]]:
         return [
+            self.load_project_instructions,
             self.call_llm,
             self.list_files,
             self.read_file,

@@ -13,7 +13,7 @@ from temporalio.exceptions import ActivityError
 with workflow.unsafe.imports_passed_through():
     from harness import activities, approval
     from harness.arguments import checked_arguments
-    from harness.prompts import SYSTEM
+    from harness.prompts import system_prompt
     from harness.usage import Usage
 
 TASK_QUEUE = "evals"
@@ -117,8 +117,19 @@ class CodingAgent:
     async def run(self, run_input: RunInput) -> dict[str, Any]:
         self._approval_policy = run_input.approval_policy
         self._allowed_commands = run_input.allowed_commands
+        instructions = await _file_activity(
+            activities.Activities.load_project_instructions, run_input.workspace
+        )
+        if "error" in instructions:
+            return {
+                "stop_reason": "bad_project_instructions",
+                "steps": 0,
+                "answer": instructions["error"],
+                "tool_calls": [],
+                "usage_steps": [],
+            }
         messages = [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": system_prompt(instructions["text"])},
             {"role": "user", "content": run_input.task},
         ]
         tool_calls: list[dict[str, Any]] = []
