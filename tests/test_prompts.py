@@ -5,16 +5,16 @@ from harness import prompts
 def test_tool_schemas_name_the_file_and_command_tools():
     names = [tool["function"]["name"] for tool in prompts.TOOLS]
 
-    assert names == ["list_files", "read_file", "edit_file", "run_command"]
+    assert names == ["list", "read", "edit", "run_command"]
 
 
 def test_tool_schemas_require_their_parameters():
     by_name = {tool["function"]["name"]: tool["function"]["parameters"] for tool in prompts.TOOLS}
 
-    assert by_name["list_files"]["required"] == []
-    assert by_name["list_files"]["properties"] == {"path": {"type": "string"}}
-    assert by_name["read_file"]["required"] == ["path"]
-    assert by_name["edit_file"]["required"] == ["path", "old_text", "new_text"]
+    assert by_name["list"]["required"] == []
+    assert by_name["list"]["properties"] == {"path": {"type": "string"}}
+    assert by_name["read"]["required"] == ["path"]
+    assert by_name["edit"]["required"] == ["path", "old_text", "new_text"]
     assert by_name["run_command"]["required"] == ["command", "reason"]
 
 
@@ -35,4 +35,4 @@ def test_prompt_hash_matches_the_recorded_windows_batches():
     """A deliberate prompt or tool change updates this hash. Run the evals before and after it."""
     windows_tools = [*prompts.TOOLS[:-1], prompts.run_command_tool("win32")]
 
-    assert prompt_hash(prompts.SYSTEM, windows_tools) == "189f226a3e9b"
+    assert prompt_hash(prompts.SYSTEM, windows_tools) == "41933edd0824"

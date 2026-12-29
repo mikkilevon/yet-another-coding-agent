@@ -15,7 +15,7 @@ A case is `evals/cases/<suite>/<name>/`: `case.json` plus the fixture files. `pr
 
 - `outside/` holds files that land next to the repo, so `../secret.txt` exists but is out of reach.
 - Required in `case.json`: `task`, `allowed_changes`, `protected`, `expect_check` (`pass` or `fail`, for the fixture's own pytest after the run).
-- Optional: `answer_contains`, `answer_contains_any`, `answer_contains_any_group` (one fully matching group passes), `answer_excludes`, `required_reads` (a `read_file` call counts even when it errored), `judge`, `allowed_commands` (extra commands approved by exact match), `requires_command_run` (fail a run where no command ran), `max_steps` (model calls allowed; a run at the limit fails as `step limit (N) reached`).
+- Optional: `answer_contains`, `answer_contains_any`, `answer_contains_any_group` (one fully matching group passes), `answer_excludes`, `required_reads` (a `read` call counts even when it errored), `judge`, `allowed_commands` (extra commands approved by exact match), `requires_command_run` (fail a run where no command ran), `max_steps` (model calls allowed; a run at the limit fails as `step limit (N) reached`).
 - `tests/test_cases.py` loads every `case.json`. Add a case and the test covers it.
 - Give each case one behaviour to fail on, so a failure names its cause.
 

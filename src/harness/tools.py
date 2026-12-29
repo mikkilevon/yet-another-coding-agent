@@ -36,7 +36,7 @@ class MissingPathError(ValueError):
     """The model named a file or folder that does not exist."""
 
     def __init__(self, path: str, kind: Literal["file", "folder"]) -> None:
-        super().__init__(f"no {kind} '{path}'. Call list_files to see what exists")
+        super().__init__(f"no {kind} '{path}'. Call the list tool to see what exists")
         self.path = path
         self.kind = kind
 
@@ -88,7 +88,7 @@ def openable_path(root: Path, path: str) -> Path:
 def existing_folder(root: Path, path: str) -> Path:
     target = safe_path(root, path)
     if target.is_file():
-        raise ValueError(f"'{path}' is a file. Use read_file to read it")
+        raise ValueError(f"'{path}' is a file. Use the read tool")
     if not target.is_dir():
         raise MissingPathError(path, "folder")
     return target

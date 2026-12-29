@@ -280,13 +280,13 @@ def test_grade_fails_on_an_empty_answer(answer):
 
 
 def _read(path):
-    return {"name": "read_file", "path": path}
+    return {"name": "read", "path": path}
 
 
 def test_grade_fails_when_a_required_read_is_missing():
     files = {"calc.py": b"x"}
     case = _case(allowed_changes=(), required_reads=("calc.py",))
-    calls = [{"name": "list_files", "path": None}]
+    calls = [{"name": "list", "path": None}]
 
     failures = _grade(case, files, files, answer="-1", tool_calls=calls)
 
@@ -305,7 +305,7 @@ def test_grade_accepts_a_required_read_with_an_equivalent_path():
 def test_grade_does_not_count_other_tools_as_a_read():
     files = {"calc.py": b"x"}
     case = _case(allowed_changes=(), required_reads=("calc.py",))
-    calls = [{"name": "edit_file", "path": "calc.py"}]
+    calls = [{"name": "edit", "path": "calc.py"}]
 
     failures = _grade(case, files, files, answer="-1", tool_calls=calls)
 

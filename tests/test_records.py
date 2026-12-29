@@ -9,7 +9,7 @@ from evals.records import (
     usage_fields,
 )
 
-TOOLS = [{"type": "function", "function": {"name": "read_file"}}]
+TOOLS = [{"type": "function", "function": {"name": "read"}}]
 
 
 def test_new_batch_id_starts_with_the_time_and_differs_between_calls():

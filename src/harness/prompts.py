@@ -49,14 +49,14 @@ def run_command_tool(platform: str) -> dict[str, Any]:
 
 TOOLS = [
     _function(
-        "list_files",
+        "list",
         "List one folder of the workspace, not its subfolders. Path is relative to the workspace, "
         "which is also the default. Folders end in /. Files ignored by git are hidden.",
         optional=("path",),
     ),
-    _function("read_file", "Read a file. Path is relative to the workspace.", "path"),
+    _function("read", "Read a file. Path is relative to the workspace.", "path"),
     _function(
-        "edit_file",
+        "edit",
         "Replace text old_text, which must occur exactly once, with new_text, on file at path.",
         "path",
         "old_text",

@@ -239,7 +239,7 @@ def test_call_llm_returns_plain_assistant_message(llm, caplog):
 
 def test_call_llm_returns_tool_calls_as_dicts(llm):
     call = _FakeToolCall(
-        {"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}}
+        {"id": "c1", "type": "function", "function": {"name": "list", "arguments": "{}"}}
     )
     llm["reply"] = _reply(tool_calls=[call])
 

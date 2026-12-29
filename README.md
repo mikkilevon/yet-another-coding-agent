@@ -70,7 +70,7 @@ The agent edits files and runs commands, so it is treated as untrusted:
 
 - Every command needs your approval: `y` runs it once, `n` rejects it, `a` approves that exact command for the rest of the run. Nothing runs without an answer. See [ADR 0001](docs/adr/0001-commands-need-approval.md).
 - Commands run with your rights in your shell environment. The harness's `.env` is never put there, so a command cannot read `LITELLM_API_KEY`.
-- Paths are checked to stay inside the project. The file tools refuse to open `.git`, `.env*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, `*.pfx` and SSH private keys with default names, in any folder. `list_files` may still show their names. A command you approve can still reach these files.
+- Paths are checked to stay inside the project. The file tools refuse to open `.git`, `.env*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, `*.pfx` and SSH private keys with default names, in any folder. The `list` tool may still show their names. A command you approve can still reach these files.
 - Run on a clean git tree, so every change can be reviewed or discarded.
 - Cloud models receive the code they read. Use them knowingly.
 - Provider keys stay on the LiteLLM server. The agent gets a limited virtual key and no cloud credentials.

@@ -207,15 +207,15 @@ class CodingAgent:
                 raise ValueError("arguments must be an object with string values")
             if name == "run_command":
                 return await self._run_command_tool(workspace, call["id"], args)
-            if name == "list_files":
+            if name == "list":
                 return await _file_activity(
                     activities.Activities.list_files, workspace, args.get("path", "")
                 )
-            if name == "read_file":
+            if name == "read":
                 return await _file_activity(
                     activities.Activities.read_file, workspace, args["path"]
                 )
-            if name == "edit_file":
+            if name == "edit":
                 path = args["path"]
                 plan = await _file_activity(
                     activities.Activities.prepare_edit,

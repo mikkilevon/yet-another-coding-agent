@@ -204,11 +204,11 @@ def _judge_failures(spec: JudgeSpec, outcome: Verdict | JudgeError | None) -> li
 
 
 def _read_failures(required_reads: tuple[str, ...], tool_calls: list[dict[str, Any]]) -> list[str]:
-    """A read counts when the agent called read_file on the path, even if the call errored."""
+    """A read counts when the agent called the read tool on the path, even if the call errored."""
     read_paths = {
         posixpath.normpath(call["path"])
         for call in tool_calls
-        if call.get("name") == "read_file" and call.get("path")
+        if call.get("name") == "read" and call.get("path")
     }
     return [
         f"required read missing: {path}"
@@ -274,7 +274,7 @@ CLAIMS_TESTS_NOTE = (
     "that they were run."
 )
 JUDGE_FACTS = (
-    "The agent had four tools: list_files, read_file, edit_file and run_command. run_command "
+    "The agent had four tools: list, read, edit and run_command. run_command "
     "runs one shell command in the project folder."
 )
 
