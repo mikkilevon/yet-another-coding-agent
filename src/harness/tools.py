@@ -1,8 +1,11 @@
 """File tools as plain functions: no Temporal, no model, easy to test."""
 
+import hashlib
 import re
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from difflib import SequenceMatcher, get_close_matches
 from fnmatch import fnmatchcase
 from itertools import islice
@@ -11,6 +14,7 @@ from typing import Literal
 
 MAX_CHARS = 4000
 MAX_MATCHES = 5
+MAX_LINE_NUMBERS = 10
 # How alike two names must be, from 0 to 1. Lower values suggest unrelated files.
 NAME_SIMILARITY = 0.75
 # Files and folders the file tools may not open, in lower case. Matched on every part of a path.
@@ -29,6 +33,9 @@ BLOCKED_NAME_PATTERNS = (
     "id_ed25519_sk",
 )
 UNBLOCKED_NAME = ".env.example"
+# States of a path besides the hash of a file. See path_state.
+ABSENT = "absent"
+FOLDER = "folder"
 LINE_ENDING = re.compile(r"\r\n|\r|\n")
 
 
@@ -231,36 +238,107 @@ def _index_in_original(content: str, lf_index: int) -> int:
     return index
 
 
+def _match_starts(text: str, wanted: str) -> list[int]:
+    """Where each match starts. Overlapping matches all count: each is another place to edit."""
+    starts: list[int] = []
+    start = text.find(wanted)
+    while start != -1:
+        starts.append(start)
+        start = text.find(wanted, start + 1)
+    return starts
+
+
+def _lines_text(text: str, starts: list[int]) -> str:
+    """The lines the positions are on, such as "lines 2, 5". Only the first few are named."""
+    line_ends = [end.start() for end in re.finditer("\n", text)]
+    lines = sorted({bisect_left(line_ends, start) + 1 for start in starts})
+    named = ", ".join(str(line) for line in lines[:MAX_LINE_NUMBERS])
+    more = f" and {len(lines) - MAX_LINE_NUMBERS} more" if len(lines) > MAX_LINE_NUMBERS else ""
+    return f"{'line' if len(lines) == 1 else 'lines'} {named}{more}"
+
+
+def _only_match(text: str, wanted: str) -> int:
+    """Where the only match starts. The error for any other count says how to get to one."""
+    if not wanted:
+        raise ValueError("old_text must not be empty. Give the text to replace")
+    starts = _match_starts(text, wanted)
+    if not starts:
+        raise ValueError(
+            "old_text must match exactly once, but matched 0 times. "
+            "Read the file again and copy the text exactly"
+        )
+    if len(starts) > 1:
+        raise ValueError(
+            f"old_text must match exactly once, but matched {len(starts)} times, "
+            f"on {_lines_text(text, starts)}. "
+            "Add more of the surrounding text, so it matches only the place to change"
+        )
+    return starts[0]
+
+
 def replace_once(content: str, old_text: str, new_text: str) -> str:
     """Replace the only match of old_text, and leave the rest of the content as it is.
 
     Matches on LF. The new lines get the content's main line ending.
     """
     lf_content, lf_old = to_lf(content), to_lf(old_text)
-    count = lf_content.count(lf_old) if lf_old else 0
-    if count != 1:
-        raise ValueError(f"old_text must match exactly once, but matched {count} times")
-    lf_start = lf_content.index(lf_old)
+    lf_start = _only_match(lf_content, lf_old)
     start = _index_in_original(content, lf_start)
     end = _index_in_original(content, lf_start + len(lf_old))
     replacement = to_lf(new_text).replace("\n", main_line_ending(content))
     return content[:start] + replacement + content[end:]
 
 
-def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> str:
-    """Return the new file content without writing anything."""
-    content = existing_file(root, path).read_text(encoding="utf-8", newline="")
-    return replace_once(content, old_text, new_text)
+def _content_hash(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-def write_file(root: Path, path: str, content: str) -> None:
-    """Safe to repeat: writing the same content twice gives the same result."""
+def path_state(target: Path) -> str:
+    """What is at the path: the hash of a file's bytes, ABSENT or FOLDER."""
+    if target.is_dir():
+        return FOLDER
+    try:
+        return _content_hash(target.read_bytes())
+    except FileNotFoundError, NotADirectoryError:
+        return ABSENT
+
+
+@dataclass(frozen=True)
+class PreparedEdit:
+    """The new content, and the state of the file it was computed from."""
+
+    content: str
+    original_state: str
+
+
+def prepare_edit(root: Path, path: str, old_text: str, new_text: str) -> PreparedEdit:
+    """Compute an edit without writing anything."""
+    # One read, so the state always belongs to the content that was edited.
+    data = existing_file(root, path).read_bytes()
+    content = replace_once(data.decode("utf-8"), old_text, new_text)
+    return PreparedEdit(content, _content_hash(data))
+
+
+def write_file(root: Path, path: str, content: str, original_state: str) -> None:
+    """Write the content only if the path is still in its original state.
+
+    Safe to repeat: when the file already has the content, an earlier try worked.
+    """
     target = openable_path(root, path)
+    new_bytes = content.encode("utf-8")
+    state = path_state(target)
+    if state == _content_hash(new_bytes):
+        return
+    if state != original_state:
+        raise ValueError(
+            f"'{path}' was changed or deleted after this edit was prepared, "
+            "so it was left as it is. Read the file again before you edit it"
+        )
     temp = target.with_name(target.name + ".tmp")
     # A leftover or planted temp file may be a link, and writing through it would change its target.
     temp.unlink(missing_ok=True)
-    with temp.open("x", encoding="utf-8", newline="") as file:
-        file.write(content)
+    with temp.open("xb") as file:
+        file.write(new_bytes)
     temp.replace(target)
 
 

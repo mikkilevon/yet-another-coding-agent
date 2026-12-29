@@ -200,13 +200,17 @@ class Activities:
         self, workspace: str, path: str, old_text: str, new_text: str
     ) -> dict[str, str]:
         try:
-            return {"content": tools.prepare_edit(Path(workspace), path, old_text, new_text)}
+            edit = tools.prepare_edit(Path(workspace), path, old_text, new_text)
         except ValueError as error:
             return {"error": await _error_text(Path(workspace), error)}
+        return {"content": edit.content, "original_state": edit.original_state}
 
     @activity.defn
-    async def write_file(self, workspace: str, path: str, content: str) -> str:
-        tools.write_file(Path(workspace), path, content)
+    async def write_file(self, workspace: str, path: str, content: str, original_state: str) -> str:
+        try:
+            tools.write_file(Path(workspace), path, content, original_state)
+        except ValueError as error:
+            return await _error_text(Path(workspace), error)
         return f"OK: edited {path}"
 
     @activity.defn

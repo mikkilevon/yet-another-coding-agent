@@ -92,6 +92,25 @@ def test_run_tool_returns_edit_error_and_leaves_file_unchanged(agent):
     assert (folder / "a.txt").read_text(encoding="utf-8") == "x x"
 
 
+def test_run_tool_tells_the_model_when_the_file_changed_before_the_write(agent, monkeypatch):
+    coding_agent, folder = agent
+    (folder / "a.txt").write_text("one two", encoding="utf-8")
+    arguments = '{"path": "a.txt", "old_text": "two", "new_text": "2"}'
+    run_inline = workflows._file_activity
+
+    async def change_before_write(fn, *args):
+        if fn is activities.Activities.write_file:
+            (folder / "a.txt").write_text("one two three", encoding="utf-8")
+        return await run_inline(fn, *args)
+
+    monkeypatch.setattr(workflows, "_file_activity", change_before_write)
+
+    output = asyncio.run(coding_agent._run_tool(str(folder), _call("edit", arguments)))
+
+    assert output.startswith("ERROR: 'a.txt' was changed or deleted")
+    assert (folder / "a.txt").read_text(encoding="utf-8") == "one two three"
+
+
 def test_run_tool_rejects_unknown_tool(agent):
     coding_agent, folder = agent
 
